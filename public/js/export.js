@@ -58,6 +58,7 @@ export function exportCSV() {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 10000); // after the download has started
 }
 
 /** Load a same-origin script once; rejects (instead of throwing inside a callback) so callers can catch it. */
@@ -212,8 +213,8 @@ function buildDashboardReport(d) {
   root.appendChild(head);
 
   let previous = null;
-  [...document.body.children].forEach(node => {
-    if (node.tagName === 'SCRIPT' || node.classList.contains('topbar')) return;
+  [...document.body.children].flatMap(n => (n.tagName === 'MAIN' ? [...n.children] : [n])).forEach(node => {
+    if (node.tagName === 'SCRIPT' || node.classList.contains('topbar') || node.classList.contains('sr-only')) return;
     if (getComputedStyle(node).position === 'fixed') return; // overlay, drawers, toasts, footer, popovers
     const clone = node.cloneNode(true);
     // the option chain (heading + table) reads best starting on a fresh page, and keeps its heading with the table
@@ -257,6 +258,7 @@ function buildDashboardReport(d) {
       sel.replaceWith(span);
     });
     clone.querySelectorAll('input').forEach(inp => (inp.closest('label') || inp).remove());
+    clone.querySelectorAll('.th-sort, .strike-btn').forEach(b => b.replaceWith(document.createTextNode(b.textContent))); // these are table text
     clone.querySelectorAll('button, textarea').forEach(el => el.remove());
     clone.querySelectorAll('details').forEach(el => { el.open = true; });
     if (clone.tagName === 'DETAILS') clone.open = true;
@@ -289,11 +291,16 @@ function placeExportMenu() {
   }
 }
 
+function setExportOpen(dd, open) {
+  dd.classList.toggle('active', open);
+  document.getElementById('exportToggle')?.setAttribute('aria-expanded', String(open));
+}
+
 export function toggleExportMenu(e) {
   if (e) e.stopPropagation();
   const dd = document.getElementById('exportDropdown');
   if (!dd) return;
-  dd.classList.toggle('active');
+  setExportOpen(dd, !dd.classList.contains('active'));
   placeExportMenu();
 }
 
@@ -302,12 +309,18 @@ window.addEventListener('resize', placeExportMenu);
 
 export function closeExportMenu() {
   const dd = document.getElementById('exportDropdown');
-  if (dd) dd.classList.remove('active');
+  if (dd) setExportOpen(dd, false);
 }
 
 document.addEventListener('click', (e) => {
   const dd = document.getElementById('exportDropdown');
   if (dd && !dd.contains(e.target)) {
-    dd.classList.remove('active');
+    setExportOpen(dd, false);
   }
+});
+document.addEventListener('keydown', e => {
+  const dd = document.getElementById('exportDropdown');
+  if (e.key !== 'Escape' || !dd || !dd.classList.contains('active')) return;
+  setExportOpen(dd, false);
+  document.getElementById('exportToggle')?.focus();
 });

@@ -32,18 +32,34 @@
 //   GET    /accounts/:id/export?kind=    trades or orders as CSV
 //   /v1/...                              the agent API (routes/paperAgent.js), authenticated by agent key instead
 
+const crypto = require('crypto');
 const express = require('express');
 const {
-  rateLimit, requirePaperOwner, isPaperOwner, paperSignIn, paperSignOutCookie, paperSecret, isProduction, isPlausibleExpiry, sendError,
+  rateLimit, clientIp, requirePaperOwner, isPaperOwner, paperSignIn, paperSignOutCookie, paperSecret, isProduction, isPlausibleExpiry, sendError,
   setSessionsNotBefore, getSessionsNotBefore
 } = require('../middleware/security');
-const { defaultService, ID_RE } = require('../services/paper/paperAccounts');
+const { defaultService, idemFor, ID_RE } = require('../services/paper/paperAccounts');
 const { defaultStrategyService } = require('../services/paper/paperStrategies');
 const { createLiveService } = require('../services/paper/strategyLive');
 const analytics = require('../services/paper/paperAnalytics');
 
 const router = express.Router();
-const signInLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, name: 'paper-signin' });
+const SIGN_IN = { windowMs: 15 * 60 * 1000, max: 10 };
+const signInLimit = rateLimit({ ...SIGN_IN, name: 'paper-signin' });
+/**
+ * The same limit counted in storage. On serverless every instance has its own memory, so the limiter above lets through
+ * 10 tries per instance; this one is shared. If storage is down the per-instance limit still applies.
+ */
+async function sharedSignInLimit(req, res, next) {
+  const window = Math.floor(Date.now() / SIGN_IN.windowMs);
+  // the address is stored only as a keyed hash
+  const who = crypto.createHmac('sha256', paperSecret() || 'dev').update(clientIp(req)).digest('hex').slice(0, 24);
+  let n = 0;
+  try { n = await sessionStore().incr(`pt:signin:${window}:${who}`, SIGN_IN.windowMs / 1000); } catch (err) { console.error('paper sign-in: shared limit unavailable:', err.message); }
+  if (n <= SIGN_IN.max) return next();
+  res.set('Retry-After', String(Math.ceil(((window + 1) * SIGN_IN.windowMs - Date.now()) / 1000)));
+  return res.status(429).json({ ok: false, error: 'Too many requests. Please slow down.' });
+}
 // An open page works resting orders itself only when the cron job seems to be missing (no tick for 90 seconds), so the
 // two never duplicate each other's storage traffic.
 const TICK_EVERY_MS = 60 * 1000;
@@ -76,7 +92,7 @@ const STATUS = {
   NOT_FOUND: 404, BUSY: 409, EXISTS: 409, TOO_MANY_ACCOUNTS: 409, TOO_MANY_KEYS: 409,
   BAD_ID: 400, BAD_CAPITAL: 400, BAD_NAME: 400, BAD_LABEL: 400, BAD_SCOPE: 400, BAD_STRATEGY: 400, TOO_MANY_STRATEGIES: 409,
   TOO_MANY_DEPLOYMENTS: 409, ACCOUNT_IN_USE: 409, BAD_STATUS: 400, STOPPED: 409, NOT_STOPPED: 409,
-  BAD_SYMBOL: 400, WRONG_INDEX: 409, BAD_LIMIT: 400
+  BAD_SYMBOL: 400, WRONG_INDEX: 409, BAD_LIMIT: 400, BAD_IDEMPOTENCY_KEY: 400, IDEMPOTENCY_MISMATCH: 422
 };
 
 /** Known, user-facing errors keep their message; anything else is logged and hidden. */
@@ -92,7 +108,8 @@ const validId = (req, res, next) => (ID_RE.test(req.params.id) ? next() : res.st
 // "Sign out everywhere" is one timestamp in storage: sessions issued before it are refused (middleware/security.js).
 // Each server instance keeps its own copy and reads it again at most once a minute, so when several instances are
 // running (serverless) a sign-out made on one reaches the others within that minute. If storage cannot be read the
-// last known value stays in use and it is asked for again on the next request.
+// last known value stays in use and it is asked for again on the next request. An instance that has never read it cannot
+// tell a signed-out cookie from a good one, so it accepts none until it has (`Authorization: Bearer` keeps working).
 const SESSION_EPOCH_KEY = 'pt:sessions:notbefore';
 const SESSION_EPOCH_TTL_MS = 60 * 1000;
 let epochStore = null;
@@ -113,12 +130,16 @@ router.loadSessionEpoch = loadSessionEpoch;
 /** Test hook: use this store for the marker and forget what was loaded. */
 router.setSessionStore = s => { epochStore = s; epochLoadedAt = 0; epochLoading = null; setSessionsNotBefore(0); };
 router.use((req, res, next) => { loadSessionEpoch().then(() => next(), () => next()); });
+const sessionsUnverified = req => !epochLoadedAt && !!paperSecret() && !req.headers.authorization && /(?:^|;\s*)cd_paper=/.test(req.headers.cookie || '');
+const checkSessionsKnown = (req, res, next) => (sessionsUnverified(req)
+  ? res.status(503).json({ ok: false, code: 'SESSION_UNKNOWN', error: 'Your sign-in cannot be checked right now. Try again in a moment.' })
+  : next());
 
-router.get('/session', (req, res) => {
+router.get('/session', checkSessionsKnown, (req, res) => {
   res.json({ ok: true, configured: !!paperSecret() || !isProduction(), signedIn: isPaperOwner(req), needsSecret: !!paperSecret() });
 });
 
-router.post('/session', signInLimit, (req, res) => {
+router.post('/session', signInLimit, sharedSignInLimit, (req, res) => {
   if (!paperSecret()) {
     return isProduction()
       ? res.status(503).json({ ok: false, error: 'Paper trading is disabled until PAPER_SECRET is configured.' })
@@ -137,7 +158,7 @@ router.delete('/session', (req, res) => {
 
 // Ends every session issued so far, on every device (a copied or forgotten cookie included), and this one with them.
 // `Authorization: Bearer <PAPER_SECRET>` is not a session and keeps working: change the secret to cut that off.
-router.post('/session/revoke-all', requirePaperOwner, async (req, res) => {
+router.post('/session/revoke-all', checkSessionsKnown, requirePaperOwner, async (req, res) => {
   const at = Date.now();
   try {
     await sessionStore().set(SESSION_EPOCH_KEY, String(at));
@@ -153,6 +174,7 @@ router.post('/session/revoke-all', requirePaperOwner, async (req, res) => {
 router.use('/v1', require('./paperAgent')(svc, strategies));
 
 // everything below is owner only
+router.use(checkSessionsKnown);
 router.use(requirePaperOwner);
 
 // ── market ──
@@ -227,8 +249,11 @@ router.post('/accounts/:id/orders/preview', validId, async (req, res) => {
 
 router.post('/accounts/:id/orders', validId, async (req, res) => {
   try {
-    const out = await svc().placeOrder(req.params.id, { ...req.body, source: 'manual' });
+    // the page sends an Idempotency-Key, so a double tap or a retry after a dropped connection places one order
+    const idem = idemFor('owner', req.headers['idempotency-key'], req.body);
+    const out = await svc().placeOrder(req.params.id, { ...req.body, source: 'manual' }, { idem });
     if (!out.ok) return res.status(422).json({ ok: false, code: out.error.code, error: out.error.message });
+    if (out.replayed) res.set('Idempotent-Replayed', 'true');
     res.status(201).json({ ok: true, order: out.order, trade: out.trade });
   } catch (err) {
     return fail(res, err, 'Error placing paper order');
@@ -257,6 +282,7 @@ router.post('/accounts/:id/reset', validId, async (req, res) => {
 
 router.delete('/accounts/:id', validId, async (req, res) => {
   try {
+    if (await live().runningOn(req.params.id)) return res.status(409).json({ ok: false, code: 'ACCOUNT_IN_USE', error: 'A strategy is still running on this account. Stop it first, then delete the account.' });
     await svc().deleteAccount(req.params.id);
     res.json({ ok: true });
   } catch (err) {

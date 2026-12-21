@@ -38,6 +38,8 @@ const typing = (el: EventTarget | null) => el instanceof HTMLElement && (/^(INPU
 
 export function App() {
   const [boot, setBoot] = useState<Boot>('loading');
+  const [bootError, setBootError] = useState('');
+  const [signOutError, setSignOutError] = useState('');
   const [needsSecret, setNeedsSecret] = useState(false);
   const [theme, setTheme] = useState<Theme>(loadTheme);
 
@@ -46,7 +48,7 @@ export function App() {
 
   const checkSession = useCallback(async () => {
     const s = await api<Session>('/session');
-    if (!s.ok) { setBoot(s.status === 0 ? 'unreachable' : 'unreachable'); return; }
+    if (!s.ok) { setBootError(s.status === 0 ? 'Cannot reach the server' : s.error); setBoot('unreachable'); return; }
     setNeedsSecret(s.needsSecret);
     setBoot(!s.configured ? 'unconfigured' : s.signedIn ? 'ready' : 'signedOut');
   }, []);
@@ -58,7 +60,10 @@ export function App() {
   }, [checkSession]);
 
   async function signOut() {
-    await api('/session', { method: 'DELETE' });
+    const r = await api('/session', { method: 'DELETE' });
+    // the cookie is still there, so do not claim otherwise
+    if (!r.ok) { setSignOutError(`You are still signed in: ${r.error}`); return; }
+    setSignOutError('');
     setBoot('signedOut');
   }
 
@@ -70,9 +75,9 @@ export function App() {
     return null;
   }
 
-  if (boot === 'ready') return <Workspace theme={theme} onTheme={changeTheme} canSignOut={needsSecret} onSignOut={signOut} onSignOutEverywhere={signOutEverywhere} />;
+  if (boot === 'ready') return <Workspace theme={theme} onTheme={changeTheme} canSignOut={needsSecret} onSignOut={signOut} onSignOutEverywhere={signOutEverywhere} signOutError={signOutError} />;
 
-  const status = boot === 'loading' ? 'Connecting…' : boot === 'unreachable' ? 'Cannot reach the server' : boot === 'unconfigured' ? 'Paper trading is not configured on this server' : 'Signed out';
+  const status = boot === 'loading' ? 'Connecting…' : boot === 'unreachable' ? bootError : boot === 'unconfigured' ? 'Paper trading is not configured on this server' : 'Signed out';
   return (
     <>
       <TopBar statusText={status} statusOk={false} accounts={[]} accountId={null} onAccount={() => {}} signedIn={false} manageOpen={false} onManage={() => {}} canSignOut={false} onSignOut={() => {}} theme={theme} onTheme={changeTheme} />
@@ -87,9 +92,10 @@ interface WorkspaceProps {
   canSignOut: boolean;
   onSignOut: () => void;
   onSignOutEverywhere: () => Promise<string | null>;
+  signOutError: string;
 }
 
-function Workspace({ theme, onTheme, canSignOut, onSignOut, onSignOutEverywhere }: WorkspaceProps) {
+function Workspace({ theme, onTheme, canSignOut, onSignOut, onSignOutEverywhere, signOutError }: WorkspaceProps) {
   const [keysOpen, setKeysOpen] = useState(false);
   const [accounts, setAccounts] = useState<AccountListItem[]>([]);
   const [accountId, setAccountId] = useState<string | null>(() => readPref('paper_account'));
@@ -126,12 +132,14 @@ function Workspace({ theme, onTheme, canSignOut, onSignOut, onSignOutEverywhere 
 
   useEffect(() => { void loadAccounts(); }, [loadAccounts]);
 
-  // The data loop: market and account together, again after 15 s while trading and 60 s otherwise.
+  // The data loop: market and account together, again after 15 s while trading and 60 s otherwise. A hidden tab stops
+  // asking; coming back to it (onVisible below) starts the loop again at once.
   useEffect(() => {
     if (!accountId) return undefined;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const run = async () => {
+      if (document.hidden) return;
       const params = [expiry ? `expiry=${encodeURIComponent(expiry)}` : '', symbol !== 'NIFTY' ? `symbol=${symbol}` : ''].filter(Boolean);
       const q = params.length ? `?${params.join('&')}` : '';
       const [m, a] = await Promise.all([api<Market>(`/market${q}`), api<AccountDetail>(`/accounts/${encodeURIComponent(accountId)}`)]);
@@ -220,6 +228,8 @@ function Workspace({ theme, onTheme, canSignOut, onSignOut, onSignOutEverywhere 
         onTheme={onTheme}
       />
       <main>
+        <h1 className="sr-only">ChainDeck paper trading</h1>
+        {signOutError && <div className="pt-banner" role="alert">{signOutError}</div>}
         <Strip account={account} market={market} />
         {showBanner && <div className="pt-banner" role="status">{MARKET_REASONS[h!.reason || ''] || 'Trading is paused.'}</div>}
 

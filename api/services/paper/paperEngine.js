@@ -521,6 +521,33 @@ function matchOrders(prev, book, nowMs, { marketOpen, cfg = DEFAULTS } = {}) {
   return { state: changed ? state : prev, trades, changed };
 }
 
+/** Does this order only shrink a position that is open now (never open, add or flip)? */
+function onlyReduces(state, order) {
+  const pos = state.positions[order.instrument];
+  return !!pos && Math.sign(pos.qty) === (order.side === 'BUY' ? -1 : 1) && order.qty <= Math.abs(pos.qty);
+}
+
+/**
+ * Cancel every resting order that could open, add to or flip a position. Orders are counted together: two resting sells
+ * of the same long cannot both reduce it. Reduce-only exits (brackets) are clamped when they fill, so they always stay.
+ */
+function cancelRiskAdding(prev, nowMs, reason) {
+  const left = {}; // instrument|side -> how much of the position is not yet spoken for
+  const drop = new Set();
+  for (const o of prev.orders) {
+    if (!LIVE.has(o.status) || o.reduceOnly) continue;
+    const k = `${o.instrument}#${o.side}`;
+    const pos = prev.positions[o.instrument];
+    if (left[k] === undefined) left[k] = pos && Math.sign(pos.qty) === (o.side === 'BUY' ? -1 : 1) ? Math.abs(pos.qty) : 0;
+    if (o.qty <= left[k]) left[k] -= o.qty;
+    else drop.add(o.id);
+  }
+  if (!drop.size) return { state: prev, changed: false, cancelled: [] };
+  const state = clone(prev);
+  for (const o of state.orders) if (drop.has(o.id)) closeOrder(o, 'CANCELLED', nowMs, reason);
+  return { state, changed: true, cancelled: [...drop] };
+}
+
 /** DAY orders: cancel anything still live after the close of the session it was placed in. */
 function expireOrders(prev, nowMs) {
   if (!prev.orders.some(o => LIVE.has(o.status) && nowMs > sessionCloseMs(o.placedAt))) return { state: prev, changed: false };
@@ -644,6 +671,8 @@ module.exports = {
   placeOrder,
   cancelOrder,
   matchOrders,
+  onlyReduces,
+  cancelRiskAdding,
   expireOrders,
   settleExpiry,
   recordMarks,

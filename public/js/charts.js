@@ -27,6 +27,7 @@ export function timeStr(iso) {
 
 // Ring buffer of the last 8 distinct snapshots per contract (expiry + strike). Re-rendering the same data (sorting,
 // toggling Greeks) is not a new tick, and the same strike on another expiry is a different contract.
+const MAX_TRACKED = 1200;
 const tickHistory = {
   CE: {},
   PE: {}
@@ -34,7 +35,12 @@ const tickHistory = {
 
 export function updateTickHistory(key, oi, price, isCall) {
   const targetMap = isCall ? tickHistory.CE : tickHistory.PE;
-  if (!targetMap[key]) targetMap[key] = [];
+  if (!targetMap[key]) {
+    targetMap[key] = [];
+    // a page left open for days sees many expiries: forget the contracts added longest ago
+    const keys = Object.keys(targetMap);
+    if (keys.length > MAX_TRACKED) keys.slice(0, keys.length - MAX_TRACKED / 2).forEach(k => { delete targetMap[k]; });
+  }
   const history = targetMap[key];
   const last = history[history.length - 1];
   if (last && last.oi === oi && last.price === price) return;
@@ -71,96 +77,6 @@ export function getSmoothedBuildup(strike, currentOI, currentPrice, isCall, dayO
   return buildupSingle(dayOiChg, dayPriceChg, isCall);
 }
 
-let pdfChartInstance = null;
-
-export function renderProbabilityChart(canvasId, pdfData, spotPrice) {
-  if (!window.Chart) return;
-  const canvas = document.getElementById(canvasId);
-  if (!canvas) return;
-
-  const ctx = canvas.getContext('2d');
-  if (!pdfData || !pdfData.distribution || pdfData.distribution.length === 0) return;
-
-  const labels = pdfData.distribution.map(d => d.strike);
-  const data = pdfData.distribution.map(d => d.probabilityPct);
-
-  const conf68Lower = pdfData.confidence68?.lower || spotPrice * 0.99;
-  const conf68Upper = pdfData.confidence68?.upper || spotPrice * 1.01;
-
-  const pointBackgroundColors = labels.map(strike => {
-    if (strike === pdfData.modeStrike) return '#3b82f6';
-    if (strike >= conf68Lower && strike <= conf68Upper) return 'rgba(16, 185, 129, 0.9)';
-    return 'rgba(167, 139, 250, 0.5)';
-  });
-
-  const gradient = ctx.createLinearGradient(0, 0, 0, 200);
-  gradient.addColorStop(0, 'rgba(139, 92, 246, 0.35)');
-  gradient.addColorStop(1, 'rgba(139, 92, 246, 0.0)');
-
-  if (pdfChartInstance) {
-    pdfChartInstance.data.labels = labels;
-    pdfChartInstance.data.datasets[0].data = data;
-    pdfChartInstance.data.datasets[0].pointBackgroundColor = pointBackgroundColors;
-    pdfChartInstance.data.datasets[0].pointRadius = labels.map(s => s === pdfData.modeStrike ? 6 : 3);
-    pdfChartInstance.update('none');
-    return;
-  }
-
-  pdfChartInstance = new window.Chart(ctx, {
-    type: 'line',
-    data: {
-      labels: labels,
-      datasets: [
-        {
-          label: 'Implied Density (%)',
-          data: data,
-          borderColor: '#8b5cf6',
-          borderWidth: 2.5,
-          backgroundColor: gradient,
-          fill: true,
-          tension: 0.35,
-          pointRadius: labels.map(s => s === pdfData.modeStrike ? 6 : 3),
-          pointBackgroundColor: pointBackgroundColors,
-          pointHoverRadius: 7
-        }
-      ]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: { duration: 300 },
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          mode: 'index',
-          intersect: false,
-          callbacks: {
-            label: (ctx) => `Probability: ${ctx.parsed.y}%`
-          }
-        }
-      },
-      scales: {
-        x: {
-          grid: { color: 'rgba(255, 255, 255, 0.05)' },
-          ticks: { color: '#94a3b8', font: { size: 10 } },
-          title: { display: true, text: 'Nifty Strike Price', color: '#64748b', font: { size: 10 } }
-        },
-        y: {
-          grid: { color: 'rgba(255, 255, 255, 0.05)' },
-          ticks: {
-            color: '#94a3b8',
-            font: { size: 10 },
-            callback: (val) => `${val}%`
-          },
-          title: { display: true, text: 'Implied Probability (%)', color: '#64748b', font: { size: 10 } },
-          beginAtZero: true
-        }
-      }
-    }
-  });
-}
-
-
 let timelineChart = null;
 
 const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -192,7 +108,7 @@ export function renderTimelineChart(canvasId, points, metricKey, metricLabel) {
         interaction: { mode: 'index', intersect: false },
         elements: { point: { radius: 0, hoverRadius: 4 }, line: { borderWidth: 2, tension: 0.2 } },
         plugins: { legend: { labels: { color: muted, boxWidth: 10, font: { size: 11 } } } },
-        scales: { x: { ticks: { color: muted, maxTicksLimit: 8, font: { size: 10 } }, grid: { color: grid } } }
+        scales: { x: { ticks: { color: muted, maxTicksLimit: 8, font: { size: 11 } }, grid: { color: grid } } }
       }
     });
   }
@@ -206,8 +122,8 @@ export function renderTimelineChart(canvasId, points, metricKey, metricLabel) {
   chart.options.plugins.legend.labels.color = muted;
   chart.options.scales.x.ticks.color = muted;
   chart.options.scales.x.grid.color = grid;
-  chart.options.scales.y = { position: 'left', ticks: { color: accent, font: { size: 10 } }, grid: { color: grid } };
-  chart.options.scales.y1 = { position: 'right', ticks: { color: warn, font: { size: 10 } }, grid: { drawOnChartArea: false } };
+  chart.options.scales.y = { position: 'left', ticks: { color: accent, font: { size: 11 } }, grid: { color: grid } };
+  chart.options.scales.y1 = { position: 'right', ticks: { color: warn, font: { size: 11 } }, grid: { drawOnChartArea: false } };
   chart.update('none');
 }
 
@@ -236,8 +152,8 @@ function renderLineChart(canvasId, labels, datasets, formatY) {
           tooltip: { callbacks: { label: item => `${item.dataset.label}: ${item.parsed.y === null ? 'n/a' : formatY(item.parsed.y)}` } }
         },
         scales: {
-          x: { ticks: { color: muted, maxTicksLimit: 8, font: { size: 10 } }, grid: { color: grid } },
-          y: { ticks: { color: muted, font: { size: 10 }, callback: v => formatY(v) }, grid: { color: grid } }
+          x: { ticks: { color: muted, maxTicksLimit: 8, font: { size: 11 } }, grid: { color: grid } },
+          y: { ticks: { color: muted, font: { size: 11 }, callback: v => formatY(v) }, grid: { color: grid } }
         }
       }
     });
@@ -422,8 +338,8 @@ export function renderOiChart(canvasId, series, markers = []) {
           }
         },
         scales: {
-          x: { ticks: { color: muted, font: { size: 10 }, callback(v) { return Number(this.getLabelForValue(v)).toLocaleString('en-IN'); } }, grid: { display: false } },
-          y: { ticks: { color: muted, font: { size: 10 }, callback: v => fmtK(v) }, grid: { color: grid } }
+          x: { ticks: { color: muted, font: { size: 11 }, callback(v) { return Number(this.getLabelForValue(v)).toLocaleString('en-IN'); } }, grid: { display: false } },
+          y: { ticks: { color: muted, font: { size: 11 }, callback: v => fmtK(v) }, grid: { color: grid } }
         }
       }
     });

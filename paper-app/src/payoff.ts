@@ -19,7 +19,7 @@ export interface PayoffSeries {
   atExpiry: number[];
   today: number[];
   breakevens: number[];
-  /** null when it keeps growing past the edge of the range shown (unbounded) */
+  /** over every possible price at expiry, not just the range shown; null when there is no limit */
   maxProfit: number | null;
   maxLoss: number | null;
 }
@@ -72,16 +72,16 @@ export function payoffSeries(
     if (a === 0 && i === 1) breakevens.push(xs[0]!);
     if ((a < 0 && b >= 0) || (a > 0 && b <= 0)) breakevens.push(Math.round(xs[i - 1]! + ((xs[i]! - xs[i - 1]!) * -a) / (b - a)));
   }
-  // slope past the right edge is the net call quantity; past the left edge it is minus the net put quantity
+  // The payoff is straight between strikes, so its extremes over all prices are at a strike, at zero (an index cannot go
+  // below it, which caps short puts), or, past the highest strike, without limit when the net call quantity is not zero.
+  const ends = [0, ...legs.map(p => p.strike)].map(at);
   const callSlope = legs.filter(p => p.optionType === 'CE').reduce((a, p) => a + p.qty, 0);
-  const putSlope = legs.filter(p => p.optionType === 'PE').reduce((a, p) => a + p.qty, 0);
-  const grows = (slopeRight: number, slopeLeft: number) => slopeRight > 0 || slopeLeft > 0;
   return {
     xs,
     atExpiry,
     today,
     breakevens: [...new Set(breakevens)],
-    maxProfit: grows(callSlope, putSlope) ? null : Math.max(...atExpiry),
-    maxLoss: grows(-callSlope, -putSlope) ? null : Math.min(...atExpiry)
+    maxProfit: callSlope > 0 ? null : Math.max(...ends),
+    maxLoss: callSlope < 0 ? null : Math.min(...ends)
   };
 }

@@ -14,7 +14,9 @@ interface Props {
   active: boolean;
 }
 
-interface Current { id: string | null; strategy: Strategy }
+/** `saved` is the strategy as it is stored (JSON), to tell whether there are unsaved edits; `rev` changes with every strategy opened. */
+interface Current { id: string | null; strategy: Strategy; saved?: string; rev?: number }
+let revs = 0;
 
 export function Lab({ accounts, accountId, marketOpen, active }: Props) {
   const [saved, setSaved] = useState<SavedStrategy[]>([]);
@@ -57,7 +59,9 @@ export function Lab({ accounts, accountId, marketOpen, active }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- recompute when accounts, deployments or the index change
   }, [accounts, deployments, want]);
 
-  const open = (c: Current | null) => { setCurrent(c); setReport(null); setError(''); confirm.clear(); };
+  const show = (c: Current) => setCurrent({ ...c, saved: c.id ? JSON.stringify(c.strategy) : undefined, rev: ++revs });
+  const dirty = !!current && !!current.id && JSON.stringify(current.strategy) !== current.saved;
+  const open = (c: Current) => { show(c); setReport(null); setError(''); confirm.clear(); };
   const edit = (strategy: Strategy) => setCurrent(c => (c ? { ...c, strategy } : c));
 
   async function run() {
@@ -76,7 +80,7 @@ export function Lab({ accounts, accountId, marketOpen, active }: Props) {
     const update = !asNew && current.id;
     const r = await api<{ saved: SavedStrategy }>(update ? `/strategies/${encodeURIComponent(current.id!)}` : '/strategies', { method: update ? 'PUT' : 'POST', body: { strategy: current.strategy } });
     if (!r.ok) { setError(r.error || 'Could not save.'); return; }
-    setCurrent({ id: r.saved.id, strategy: cloneStrategy(r.saved.strategy) });
+    show({ id: r.saved.id, strategy: cloneStrategy(r.saved.strategy) });
     await loadLists();
   }
 
@@ -89,7 +93,7 @@ export function Lab({ accounts, accountId, marketOpen, active }: Props) {
     setCurrent(null);
     setReport(null);
     await loadLists();
-    setCurrent({ id: null, strategy: blankStrategy() });
+    show({ id: null, strategy: blankStrategy() });
   }
 
   async function copyJson() {
@@ -146,7 +150,7 @@ export function Lab({ accounts, accountId, marketOpen, active }: Props) {
             <div className="panel-title">Rules</div>
             <span className="panel-note">Judged on each candle's close, entered at the next candle's open, closed the same day.</span>
           </div>
-          {current ? <StrategyEditor strategy={current.strategy} onChange={edit} error={error} onError={setError} /> : <div className="empty-note">Loading…</div>}
+          {current ? <StrategyEditor key={current.rev ?? 0} strategy={current.strategy} onChange={edit} error={error} onError={setError} /> : <div className="empty-note">Loading…</div>}
           <div className="pt-form-row">
             <button type="button" className="pt-primary" onClick={run} disabled={running || !current}>{running ? 'Running…' : 'Run backtest'}</button>
             <button type="button" onClick={() => persist(false)} disabled={!current}>{current && current.id ? 'Save' : 'Save strategy'}</button>
@@ -161,8 +165,9 @@ export function Lab({ accounts, accountId, marketOpen, active }: Props) {
                 <select aria-label="Account to run the strategy on" value={deployAccount} onChange={e => setDeployAccount(e.target.value)}>
                   {accounts.map(a => <option key={a.id} value={a.id} disabled={busy.has(a.id) || !fits(a)}>{a.name}{!fits(a) ? ` (${a.symbol || 'NIFTY'} account)` : busy.has(a.id) ? ' (strategy running)' : ''}</option>)}
                 </select>
-                <button type="button" onClick={deploy} disabled={!deployAccount || busy.has(deployAccount)}>Deploy</button>
+                <button type="button" onClick={deploy} disabled={dirty || !deployAccount || busy.has(deployAccount)}>Deploy</button>
               </div>
+              {dirty && <div className="pt-warnc" role="status">You have unsaved changes. Save first: Deploy runs the saved version.</div>}
               <div className="pt-muted">One strategy per account keeps results apart: create a fresh {want} account under Accounts first.</div>
             </div>
           )}

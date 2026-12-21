@@ -12,6 +12,7 @@
 //
 // Each account trades one index, NIFTY or SENSEX (state.symbol; accounts made before SENSEX have none and are NIFTY).
 //   pt:keys           hash    keyId -> agent API key record (only a SHA-256 of the key is stored, never the key)
+//   pt:keys:used      hash    keyId -> when the key was last used (apart from the record, so it can never undo a revoke)
 //   pt:q:{keyId}:...  string  order counters per key per minute and per day (fixed windows)
 //   pt:idem:{keyId}:{k} string the result of an agent request sent with an Idempotency-Key, kept a day
 //
@@ -35,6 +36,17 @@ const RISK = { minDailyLoss: 100, maxDailyLoss: 1e8 };
 const sha256hex = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const IST_OFFSET_MS = 330 * 60 * 1000;
 const istYmd = ms => new Date(ms + IST_OFFSET_MS).toISOString().slice(0, 10);
+
+const IDEM_MISMATCH = 'This Idempotency-Key was already used for a different request. Use a new key for a new order.';
+const checkIdemKey = k => { if (!IDEM_RE.test(k)) throw codedError('BAD_IDEMPOTENCY_KEY', 'Idempotency-Key: 1 to 64 letters, digits or _ . : -'); };
+/** JSON with the keys in a fixed order, so the same request always hashes the same. */
+const stableJson = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+/** What placeOrder and idempotent need to recognise a repeated request, or null without an Idempotency-Key. `who` keeps callers apart. */
+function idemFor(who, idemKey, body) {
+  if (idemKey === undefined || idemKey === null || idemKey === '') return null;
+  checkIdemKey(idemKey);
+  return { key: sha256hex(`${who}|${idemKey}`).slice(0, 32), hash: sha256hex(stableJson(body || {})).slice(0, 32) };
+}
 
 const safeParse = s => { try { return JSON.parse(s); } catch (e) { return null; } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -79,13 +91,17 @@ function createService({ store, loadRaw, loadSettle, now = Date.now, isMarketOpe
     return state;
   }
 
-  async function save(state) {
+  /** Save an account. With `token`, only while that token still holds the account's lock. */
+  async function save(state, token = null) {
     const active = Object.keys(state.positions).length > 0 || state.orders.some(engine.isLive);
-    await store.set(acctKey(state.id), JSON.stringify(state));
+    const json = JSON.stringify(state);
+    if (token && store.setIfLocked) {
+      if (!(await store.setIfLocked(lockKey(state.id), token, acctKey(state.id), json))) throw codedError('BUSY', 'The account was changed by something else meanwhile. Try again.');
+    } else await store.set(acctKey(state.id), json);
     await store.hset('pt:index', state.id, JSON.stringify({ id: state.id, name: state.name, kind: state.kind, symbol: symbolOf(state), createdAt: state.createdAt, active }));
   }
 
-  /** Run `fn()` while holding the lock of account `id` (which need not exist yet). */
+  /** Run `fn(token)` while holding the lock of account `id` (which need not exist yet). */
   async function locked(id, fn) {
     const token = crypto.randomBytes(8).toString('hex');
     let got = false;
@@ -95,18 +111,20 @@ function createService({ store, loadRaw, loadSettle, now = Date.now, isMarketOpe
     }
     if (!got) throw codedError('BUSY', 'The account is busy. Try again.');
     try {
-      return await fn();
+      return await fn(token);
     } finally {
-      if ((await store.get(lockKey(id))) === token) await store.del(lockKey(id));
+      // never release a lock that expired and now belongs to someone else
+      if (store.delIf) await store.delIf(lockKey(id), token);
+      else if ((await store.get(lockKey(id))) === token) await store.del(lockKey(id));
     }
   }
 
   /** Run `fn(state)` under the account lock; save whatever state it returns (or nothing when it returns null). */
   async function withAccount(id, fn) {
-    return locked(id, async () => {
+    return locked(id, async token => {
       const state = await load(id);
       const out = await fn(state);
-      if (out && out.state && out.state !== state) await save(out.state);
+      if (out && out.state && out.state !== state) await save(out.state, token);
       return out;
     });
   }
@@ -135,8 +153,8 @@ function createService({ store, loadRaw, loadSettle, now = Date.now, isMarketOpe
     if (!ID_RE.test(String(id || ''))) throw codedError('BAD_ID', 'Account id: lowercase letters, digits and dashes, up to 24 characters.');
     if (!Number.isFinite(startingCapital) || startingCapital < 10000 || startingCapital > 1e8) throw codedError('BAD_CAPITAL', 'Starting capital must be between 10,000 and 10,00,00,000.');
     if (name !== undefined && (typeof name !== 'string' || name.length > 40)) throw codedError('BAD_NAME', 'Name must be at most 40 characters.');
-    // under the id's lock, so two requests creating the same id at once cannot both pass the "is it taken" check
-    return locked(id, async () => {
+    // one creation at a time (whatever the id), so two requests at once cannot both pass the "is it taken" and limit checks
+    return locked('~create', async () => {
       const existing = await listAccounts();
       if (existing.some(a => a.id === id)) throw codedError('EXISTS', 'That account id is taken.');
       if (existing.length >= MAX_ACCOUNTS) throw codedError('TOO_MANY_ACCOUNTS', `At most ${MAX_ACCOUNTS} paper accounts.`);
@@ -158,10 +176,16 @@ function createService({ store, loadRaw, loadSettle, now = Date.now, isMarketOpe
   }
 
   async function deleteAccount(id) {
-    await withAccount(id, () => null);
-    await store.del(acctKey(id));
-    await store.hdel('pt:index', id);
-    for (const k of await listKeys(id)) if (!k.revokedAt) await revokeKey(id, k.keyId); // a key must never outlive its account
+    await locked(id, async () => {
+      await load(id);
+      // keys first: a key must never outlive its account, even if a later step fails
+      for (const k of await listKeys(id)) {
+        if (!k.revokedAt) await revokeKey(id, k.keyId);
+        await store.hdel('pt:keys:used', k.keyId);
+      }
+      await store.hdel('pt:index', id);
+      await store.del(acctKey(id));
+    });
   }
 
   /** Account summary at current prices (read only; no lock). */
@@ -195,16 +219,16 @@ function createService({ store, loadRaw, loadSettle, now = Date.now, isMarketOpe
     return { maxDailyLoss: limit, dayPnl, breached: dayPnl <= -limit };
   }
 
-  /** Does this order only shrink the position that was open before it (never open, add or flip)? */
-  function onlyReduces(before, order) {
-    const pos = before.positions[order.instrument];
-    return !!pos && Math.sign(pos.qty) === (order.side === 'BUY' ? -1 : 1) && order.qty <= Math.abs(pos.qty);
+  /** Can this order only shrink a position? One that rests must also fit beside the orders already resting on that side. */
+  function onlyReduces(before, { order, trade, state }) {
+    if (!engine.onlyReduces(before, order)) return false;
+    return !!trade || !engine.cancelRiskAdding(state, 0, '').cancelled.includes(order.id);
   }
 
-  /** The refusal for an order the daily loss limit stops, or null when it may go ahead. */
-  function lossLimitRefusal(before, order, book, acfg, t) {
+  /** The refusal for an order (as the engine placed it) the daily loss limit stops, or null when it may go ahead. */
+  function lossLimitRefusal(before, placed, book, acfg, t) {
     const risk = riskStatus(before, book, acfg, t);
-    if (!risk || !risk.breached || onlyReduces(before, order)) return null;
+    if (!risk || !risk.breached || onlyReduces(before, placed)) return null;
     return {
       code: 'DAILY_LOSS_LIMIT',
       message: `Daily loss limit reached: this account is down ${Math.abs(risk.dayPnl).toFixed(2)} today against a limit of ${risk.maxDailyLoss}. Orders that reduce a position still go through; new ones are accepted again next session.`
@@ -228,20 +252,31 @@ function createService({ store, loadRaw, loadSettle, now = Date.now, isMarketOpe
   /**
    * Place an order. `agent` ({ keyId, label }) marks it as an agent's: it needs a reason and respects the pause switch.
    * `strategy` ({ deploymentId, name }) marks it as a live strategy's.
+   * `idem` ({ key, hash }, from idemFor) is remembered on the order itself, in the same write that places it: sending the
+   * same request again returns that order (`replayed`), however the first attempt ended.
    */
-  async function placeOrder(id, input, { agent = null, strategy = null } = {}) {
+  async function placeOrder(id, input, { agent = null, strategy = null, idem = null } = {}) {
     const inst = engine.parseInstrument(input && input.instrument);
     // the instrument names the index; an order for another index than the account's is refused by the engine (WRONG_INDEX)
     const { book, allowed } = await loadBook(inst ? [inst.expiry] : [], inst ? inst.symbol : 'NIFTY');
     return withAccount(id, state => {
+      const twin = idem && state.orders.find(o => o.idem && o.idem.key === idem.key);
+      if (twin) {
+        if (twin.idem.hash !== idem.hash) throw codedError('IDEMPOTENCY_MISMATCH', IDEM_MISMATCH);
+        return { ok: true, order: twin, trade: state.trades.find(x => x.orderId === twin.id) || null, replayed: true };
+      }
       if (agent && state.agentsPaused) return { ok: false, error: { code: 'AGENTS_PAUSED', message: 'The owner has paused agent trading on this account.' }, state };
       const t = now();
       const acfg = cfgFor(symbolOf(state));
       const out = engine.placeOrder({ ...input, source: agent ? 'agent' : input && input.source }, state, { book, nowMs: t, marketOpen: isMarketOpen(t), allowedExpiries: allowed, cfg: acfg });
       if (!out.ok) return out;
-      const stopped = lossLimitRefusal(state, out.order, book, acfg, t);
+      const stopped = lossLimitRefusal(state, out, book, acfg, t);
       if (stopped) return { ok: false, error: stopped, state };
-      const next = engine.recordMarks(out.state, book);
+      let next = engine.recordMarks(out.state, book);
+      // past the limit, an order that closes a position may leave another one resting that would now open a new one
+      const risk = riskStatus(state, book, acfg, t);
+      if (risk && risk.breached) next = engine.cancelRiskAdding(next, t, 'DAILY_LOSS_LIMIT').state;
+      if (idem) for (const o of next.orders) if (o.id === out.order.id) o.idem = { key: idem.key, hash: idem.hash };
       if (agent) {
         // the order and any bracket exits it spawned remember which key placed them
         for (const o of next.orders) if (o.id === out.order.id || o.parentId === out.order.id) o.agent = { keyId: agent.keyId, label: agent.label };
@@ -261,26 +296,33 @@ function createService({ store, loadRaw, loadSettle, now = Date.now, isMarketOpe
 
   const publicKey = k => ({ keyId: k.keyId, accountId: k.accountId, label: k.label, scope: k.scope, createdAt: k.createdAt, lastUsedAt: k.lastUsedAt || null, revokedAt: k.revokedAt || null });
 
+  const lastUsed = new Map(); // keyId -> when this instance last wrote it down
+
   async function allKeys() {
     return Object.values(await store.hgetall('pt:keys')).map(safeParse).filter(Boolean);
   }
 
   async function listKeys(accountId) {
-    return (await allKeys()).filter(k => k.accountId === accountId).sort((a, b) => a.createdAt - b.createdAt).map(publicKey);
+    const [keys, used] = await Promise.all([allKeys(), store.hgetall('pt:keys:used')]);
+    return keys.filter(k => k.accountId === accountId).sort((a, b) => a.createdAt - b.createdAt)
+      .map(k => publicKey({ ...k, lastUsedAt: Math.max(Number(used[k.keyId]) || 0, k.lastUsedAt || 0) }));
   }
 
   /** New key for an account. The key itself is returned once and only its hash is kept. */
   async function createKey(accountId, { label, scope = 'trade' } = {}) {
-    await load(accountId);
     if (typeof label !== 'string' || !label.trim() || label.length > 40) throw codedError('BAD_LABEL', 'Give the key a name of up to 40 characters, for example Claude.');
     if (!SCOPES.has(scope)) throw codedError('BAD_SCOPE', 'scope must be read or trade.');
-    const live = (await allKeys()).filter(k => k.accountId === accountId && !k.revokedAt);
-    if (live.length >= AGENT.keysPerAccount) throw codedError('TOO_MANY_KEYS', `At most ${AGENT.keysPerAccount} active keys per account. Revoke one first.`);
-    const keyId = crypto.randomBytes(4).toString('hex');
-    const token = `cdp_${keyId}_${crypto.randomBytes(24).toString('hex')}`;
-    const record = { keyId, accountId, label: label.trim(), scope, createdAt: now(), lastUsedAt: null, revokedAt: null, hash: sha256hex(token) };
-    await store.hset('pt:keys', keyId, JSON.stringify(record));
-    return { token, key: publicKey(record) };
+    // under the account's lock: the limit holds for simultaneous requests, and the account cannot be deleted meanwhile
+    return locked(accountId, async () => {
+      await load(accountId);
+      const live = (await allKeys()).filter(k => k.accountId === accountId && !k.revokedAt);
+      if (live.length >= AGENT.keysPerAccount) throw codedError('TOO_MANY_KEYS', `At most ${AGENT.keysPerAccount} active keys per account. Revoke one first.`);
+      const keyId = crypto.randomBytes(4).toString('hex');
+      const token = `cdp_${keyId}_${crypto.randomBytes(24).toString('hex')}`;
+      const record = { keyId, accountId, label: label.trim(), scope, createdAt: now(), lastUsedAt: null, revokedAt: null, hash: sha256hex(token) };
+      await store.hset('pt:keys', keyId, JSON.stringify(record));
+      return { token, key: publicKey(record) };
+    });
   }
 
   async function revokeKey(accountId, keyId) {
@@ -301,9 +343,11 @@ function createService({ store, loadRaw, loadSettle, now = Date.now, isMarketOpe
     if (!record || record.revokedAt) return null;
     if (!crypto.timingSafeEqual(Buffer.from(sha256hex(token), 'hex'), Buffer.from(record.hash, 'hex'))) return null;
     const t = now();
-    if (!record.lastUsedAt || t - record.lastUsedAt > 5 * 60000) { // at most one write per key every 5 minutes
-      record.lastUsedAt = t;
-      await store.hset('pt:keys', record.keyId, JSON.stringify(record)).catch(() => {});
+    // At most one write per key every 5 minutes, and never to the key's own record: this copy of it may already be out of
+    // date, and writing it back would undo a revoke made in the meantime.
+    if (t - (lastUsed.get(record.keyId) || 0) > 5 * 60000) {
+      lastUsed.set(record.keyId, t);
+      await store.hset('pt:keys:used', record.keyId, String(t)).catch(() => {});
     }
     return publicKey(record);
   }
@@ -326,27 +370,37 @@ function createService({ store, loadRaw, loadSettle, now = Date.now, isMarketOpe
   /**
    * Run `fn` at most once per (key, Idempotency-Key): a retried request gets the first answer back instead of placing a
    * second order. Without an idempotency key it simply runs. Only results that `keep` accepts are remembered (placed
-   * orders): a refused order releases the key, so the same request can be retried once it can succeed.
+   * orders): a refused order releases the key, so the same request can be retried once it can succeed. The same key with a
+   * different body (`hash`) is an error. This record can be lost (storage failing after the order went in); the copy on
+   * the order itself (placeOrder's `idem`) is what makes a second order impossible.
    */
-  async function idempotent(keyId, idemKey, fn, { keep = () => true } = {}) {
+  async function idempotent(keyId, idemKey, fn, { keep = () => true, hash = null } = {}) {
     if (idemKey === undefined || idemKey === null || idemKey === '') return fn();
-    if (!IDEM_RE.test(idemKey)) throw codedError('BAD_IDEMPOTENCY_KEY', 'Idempotency-Key: 1 to 64 letters, digits or _ . : -');
+    checkIdemKey(idemKey);
     const k = `pt:idem:${keyId}:${idemKey}`;
-    const claimed = await store.setNx(k, JSON.stringify({ pending: true }), 60);
+    const claimed = await store.setNx(k, JSON.stringify({ pending: true, hash }), 60);
     if (!claimed) {
       const seen = safeParse(await store.get(k));
+      if (seen && seen.hash && hash && seen.hash !== hash) throw codedError('IDEMPOTENCY_MISMATCH', IDEM_MISMATCH);
       if (!seen || seen.pending) throw codedError('IN_PROGRESS', 'A request with this Idempotency-Key is still being handled.');
       return { ...seen.result, replayed: true };
     }
+    let result;
     try {
-      const result = await fn();
-      if (keep(result)) await store.set(k, JSON.stringify({ result }), 86400);
-      else await store.del(k);
-      return result;
+      result = await fn();
     } catch (e) {
-      await store.del(k);
+      await store.del(k).catch(() => {});
       throw e;
     }
+    // the answer is known; failing to remember it must not turn a placed order into an error
+    try {
+      if (keep(result)) await store.set(k, JSON.stringify({ result, hash }), 86400);
+      else await store.del(k);
+    } catch (e) {
+      console.error('paper: could not save an idempotency record:', e.message);
+      await store.del(k).catch(() => {});
+    }
+    return result;
   }
 
   async function cancelOrder(id, orderId) {
@@ -364,7 +418,7 @@ function createService({ store, loadRaw, loadSettle, now = Date.now, isMarketOpe
     const before = engine.summarize(state, book, acfg);
     const out = engine.placeOrder(input, state, { book, nowMs: t, marketOpen: isMarketOpen(t), allowedExpiries: allowed, cfg: acfg });
     if (!out.ok) return { ok: false, error: out.error, availableBefore: before.available };
-    const stopped = lossLimitRefusal(state, out.order, book, acfg, t);
+    const stopped = lossLimitRefusal(state, out, book, acfg, t);
     if (stopped) return { ok: false, error: stopped, availableBefore: before.available };
     const after = engine.summarize(out.state, book, acfg);
     return {
@@ -473,6 +527,12 @@ function createService({ store, loadRaw, loadSettle, now = Date.now, isMarketOpe
           let s = state;
           let changed = false;
           if (market) {
+            // once the day's loss limit is reached, nothing resting may open or add to a position any more
+            if (engine.bookHealth(market.book, t, { marketOpen, cfg: acfg }).ok) {
+              const risk = riskStatus(s, market.book, acfg, t);
+              const c = risk && risk.breached ? engine.cancelRiskAdding(s, t, 'DAILY_LOSS_LIMIT') : null;
+              if (c && c.changed) { s = c.state; changed = true; }
+            }
             const m = engine.matchOrders(s, market.book, t, { marketOpen, cfg: acfg });
             if (m.changed) { s = m.state; changed = true; fills += m.trades.length; }
           }
@@ -525,4 +585,4 @@ function defaultService() {
   return createService({ store, loadRaw: (e, symbol = 'NIFTY') => fetchRawOptionChain(symbol, e), loadSettle, lotSizeFor: sym => lotSizeFor(sym) });
 }
 
-module.exports = { createService, defaultService, ID_RE, AGENT, RISK };
+module.exports = { createService, defaultService, idemFor, ID_RE, AGENT, RISK };

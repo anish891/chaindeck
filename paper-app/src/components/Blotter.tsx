@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api } from '../api';
+import { api, postOrder } from '../api';
 import { byText, dayTime, inr, instLabel, pnlClass, px, statusText, timeIst } from '../format';
 import { useConfirm } from '../hooks';
 import { ConfirmButton } from './ConfirmButton';
@@ -29,10 +29,7 @@ export function Blotter({ account, accountId, lotSize, tab, onTab, onChanged }: 
     if (!confirm.isArmed(key)) { confirm.arm(key); return; }
     confirm.clear();
     setError('');
-    const r = await api(`/accounts/${encodeURIComponent(accountId!)}/orders`, {
-      method: 'POST',
-      body: { instrument, side: qty > 0 ? 'SELL' : 'BUY', lots: Math.abs(qty) / lotSize, orderType: 'MARKET', reason: 'Exit from positions' }
-    });
+    const r = await postOrder(`/accounts/${encodeURIComponent(accountId!)}/orders`, { instrument, side: qty > 0 ? 'SELL' : 'BUY', lots: Math.abs(qty) / lotSize, orderType: 'MARKET', reason: 'Exit from positions' });
     if (!r.ok) setError(r.error || 'Exit refused.');
     onChanged();
   }

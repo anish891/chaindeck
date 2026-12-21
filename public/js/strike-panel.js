@@ -1,6 +1,6 @@
 import { fetchStrikeHistory } from './api-client.js';
 import { fmt, fmtK, fmtChg } from './charts.js';
-import { hmIst, attachDrawerSwipe, announcePanelOpen, onOtherPanelOpen } from './ui-utils.js';
+import { hmIst, attachDrawerSwipe, announcePanelOpen, moveDrawerFocus, onOtherPanelOpen } from './ui-utils.js';
 
 // Right-hand drawer: one strike's call/put OI, premium and IV across the day (sampled server-side).
 
@@ -23,8 +23,12 @@ function destroyCharts() {
 
 export function closeStrikePanel() {
   openToken += 1;
-  document.getElementById('strikePanel')?.classList.remove('open');
-  document.getElementById('strikePanel')?.setAttribute('aria-hidden', 'true');
+  const panel = document.getElementById('strikePanel');
+  if (panel && panel.classList.contains('open')) {
+    panel.classList.remove('open');
+    panel.setAttribute('aria-hidden', 'true');
+    moveDrawerFocus(panel, false);
+  }
   document.getElementById('strikeBackdrop')?.classList.remove('open');
   destroyCharts();
 }
@@ -71,6 +75,8 @@ function lineChart(host, title, labels, callData, putData, fmtTick) {
   wrap.append(el('div', 'sp-chart-title', title));
   const holder = el('div', 'sp-canvas');
   const canvas = document.createElement('canvas');
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', `${title} through the day, call and put`);
   holder.append(canvas);
   wrap.append(holder);
   host.append(wrap);
@@ -97,8 +103,8 @@ function lineChart(host, title, labels, callData, putData, fmtTick) {
         tooltip: { callbacks: { label: i => `${i.dataset.label}: ${i.parsed.y === null ? 'n/a' : fmtTick(i.parsed.y)}` } }
       },
       scales: {
-        x: { ticks: { color: muted, maxTicksLimit: 6, font: { size: 10 } }, grid: { color: grid } },
-        y: { ticks: { color: muted, font: { size: 10 }, callback: v => fmtTick(v) }, grid: { color: grid } }
+        x: { ticks: { color: muted, maxTicksLimit: 6, font: { size: 11 } }, grid: { color: grid } },
+        y: { ticks: { color: muted, font: { size: 11 }, callback: v => fmtTick(v) }, grid: { color: grid } }
       }
     }
   });
@@ -121,6 +127,7 @@ export async function openStrikePanel({ expiry, strike, live, spot }) {
   panel.classList.add('open');
   panel.setAttribute('aria-hidden', 'false');
   document.getElementById('strikeBackdrop')?.classList.add('open');
+  moveDrawerFocus(panel, true);
 
   const status = el('div', 'sp-status', 'Loading the day…');
   body.append(status);
@@ -163,6 +170,7 @@ export function initStrikePanel() {
   const panel = document.createElement('aside');
   panel.id = 'strikePanel';
   panel.className = 'side-drawer';
+  panel.setAttribute('aria-label', 'Strike detail');
   panel.setAttribute('aria-hidden', 'true');
   panel.innerHTML = `
     <div class="ad-head">

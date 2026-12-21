@@ -1,6 +1,6 @@
 // The trust light (top bar), the warning banner, per-card "unverified" tags and the data-checks drawer.
 // DOM built with textContent only: check details contain values from the network.
-import { announcePanelOpen, onOtherPanelOpen } from './ui-utils.js';
+import { announcePanelOpen, moveDrawerFocus, onOtherPanelOpen } from './ui-utils.js';
 import { CHECK_TARGETS } from './data-checks.js';
 
 const STATUS_TEXT = { ok: 'Data verified', warn: 'Data warnings', bad: 'Data problem' };
@@ -84,6 +84,7 @@ export function toggleTrustDrawer(arg) {
   backdrop.classList.toggle('open', open);
   drawer.setAttribute('aria-hidden', String(!open));
   if (open) { announcePanelOpen('trust'); renderDrawer(); }
+  moveDrawerFocus(drawer, open);
 }
 
 function tagCards(flags) {

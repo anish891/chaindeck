@@ -88,6 +88,18 @@ function updateAndDetectUnusualFlow(strike, volInc, oiInc, isCall, key = strike)
 // Per-expiry state so switching expiries doesn't mix baselines or double-count a snapshot.
 const flowState = { lastTs: {}, prev: {}, results: {}, recent: {} };
 const FLOW_VISIBLE_MS = 3 * 60 * 1000;
+const MAX_FLOW_EXPIRIES = 12;
+
+/** Forget the expiries seen longest ago: anyone can ask for any expiry, and an instance may live for days. */
+function pruneFlowState() {
+  const expiries = Object.keys(flowState.lastTs);
+  for (const old of expiries.slice(0, Math.max(0, expiries.length - MAX_FLOW_EXPIRIES))) {
+    delete flowState.lastTs[old];
+    for (const map of [flowState.prev, flowState.results, flowState.recent, welfordStats.CE, welfordStats.PE, strikeTickBuffers.CE, strikeTickBuffers.PE]) {
+      for (const k of Object.keys(map)) if (k.startsWith(`${old}|`)) delete map[k];
+    }
+  }
+}
 
 function computeCompositeRegime(gexRegime, pcr, cprType, ivSkew, spot, maxPain) {
   const negGex = gexRegime === 'NEGATIVE_GAMMA';
@@ -430,7 +442,9 @@ function withTimeout(promise, ms) {
   return Promise.race([promise, new Promise(resolve => setTimeout(() => resolve(null), ms))]);
 }
 
-const caches = new Map(); // symbol -> { data, ts, expiry }: one per index, so viewing SENSEX never evicts NIFTY
+const caches = new Map(); // `${symbol}|${expiry}` -> { data, ts, symbol, nearest }: one per index and expiry
+const MAX_CACHED = 12;
+const NEAREST_MAX_AGE = 5 * 60 * 1000; // getCacheData never hands out anything older
 const CACHE_TTL = 5000; // 5s TTL (NSE data refreshes every ~30-60s)
 
 async function processOptionChainData(raw, allExpiries, targetExpiry, { symbol = 'NIFTY' } = {}) {
@@ -439,8 +453,9 @@ async function processOptionChainData(raw, allExpiries, targetExpiry, { symbol =
   symbol = idx.symbol;
   const STEP = idx.strikeStep;
   const LOT_SIZE = lotSizeFor(symbol);
-  const cache = caches.get(symbol);
-  if (cache && cache.data && now - cache.ts < CACHE_TTL && cache.expiry === targetExpiry) {
+  const cacheKey = `${symbol}|${targetExpiry}`;
+  const cache = caches.get(cacheKey);
+  if (cache && now - cache.ts < CACHE_TTL) {
     return cache.data;
   }
 
@@ -481,7 +496,9 @@ async function processOptionChainData(raw, allExpiries, targetExpiry, { symbol =
   // New NSE snapshot? Only then do increments mean anything.
   const flowExpiryKey = `${symbol}|${targetExpiry}`;
   const isNewSnapshot = nseTs === null || flowState.lastTs[flowExpiryKey] !== nseTs;
+  delete flowState.lastTs[flowExpiryKey]; // re-insert, so the expiry seen longest ago is first
   flowState.lastTs[flowExpiryKey] = nseTs;
+  pruneFlowState();
 
   // Increments are only meaningful between *adjacent* snapshots. A serverless instance that sat idle
   // (or a restart after a long gap) would otherwise treat 30 minutes of volume as one minute's and
@@ -788,11 +805,13 @@ async function processOptionChainData(raw, allExpiries, targetExpiry, { symbol =
     fetchedAt: new Date().toISOString()
   };
 
-  caches.set(symbol, { data: result, ts: now, expiry: targetExpiry });
+  caches.delete(cacheKey); // re-insert, so the oldest result is always first
+  caches.set(cacheKey, { data: result, ts: now, symbol, nearest: !allExpiries?.length || targetExpiry === allExpiries[0] });
+  while (caches.size > MAX_CACHED) caches.delete(caches.keys().next().value);
 
   // Persist for the intraday buffer / session history. Never let storage trouble break the response.
   try {
-    await withTimeout(history.recordSnapshot(result, extractFeatureVector(result)).catch(err => {
+    await withTimeout(history.recordSnapshot(result).catch(err => {
       console.error('History write failed:', err.message);
     }), 1500);
   } catch (err) {
@@ -1025,10 +1044,15 @@ function computeIntradayMLPredictions(spot, maxPain, zeroGammaLevel, gexTotalCr,
   };
 }
 
-/** The last result computed for an index (NIFTY by default), or null. */
+/**
+ * The last result computed for an index's nearest expiry (NIFTY by default), or null when there is none from the last few
+ * minutes. Never another expiry: whichever one some visitor happened to open must not become "the" market for everyone.
+ */
 function getCacheData(symbol = 'NIFTY') {
-  const c = caches.get(symbol);
-  return c ? c.data : null;
+  for (const c of [...caches.values()].reverse()) {
+    if (c.symbol === symbol && c.nearest && Date.now() - c.ts < NEAREST_MAX_AGE) return c.data;
+  }
+  return null;
 }
 
 module.exports = {

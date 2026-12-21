@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS, mergeSettings, createAlertEngine } from './alert-rules.js';
-import { attachDrawerSwipe, announcePanelOpen, onOtherPanelOpen } from './ui-utils.js';
+import { attachDrawerSwipe, announcePanelOpen, moveDrawerFocus, onOtherPanelOpen } from './ui-utils.js';
 
 // Alerts UI. The rule engine decides *what* happened and what deserves to interrupt (alert-rules.js);
 // this file only delivers it: log, toast, optional sound / desktop notification, plus snooze.
@@ -471,6 +471,7 @@ export function toggleAlertsDrawer(force) {
     renderSettings();
     renderSnooze();
   }
+  moveDrawerFocus(drawer, open);
 }
 
 export function initAlerts() {
@@ -493,6 +494,7 @@ export function initAlerts() {
 
   const drawer = document.createElement('aside');
   drawer.id = 'alertsDrawer';
+  drawer.setAttribute('aria-label', 'Alerts');
   drawer.setAttribute('aria-hidden', 'true');
   drawer.innerHTML = `
     <div class="ad-head">

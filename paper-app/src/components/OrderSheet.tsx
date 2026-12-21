@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, postOrder } from '../api';
 import { INDEX_INFO, inr, instLabel, instSymbol, px } from '../format';
 import { buildOrder, emptyForm, lotsForRisk, quoteFor, riskRead, MAX_LOTS, MAX_SETUP } from '../ticket';
 import { readPref, writePref } from '../theme';
@@ -23,6 +23,19 @@ interface Props {
 const PREVIEW_DELAY_MS = 350;
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
 
+/** Tab and Shift+Tab go round inside the open sheet instead of into the page behind it. */
+function keepFocusIn(box: HTMLElement | null, e: KeyboardEvent): void {
+  if (!box) return;
+  const items = [...box.querySelectorAll<HTMLElement>('button, input, select, textarea')].filter(x => !x.hasAttribute('disabled') && x.offsetParent !== null);
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (!first || !last) return;
+  const at = document.activeElement;
+  const outside = !box.contains(at);
+  if (e.shiftKey && (outside || at === first || at === box)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (outside || at === last)) { e.preventDefault(); first.focus(); }
+}
+
 /** The buy / sell sheet that opens when a price in the chain is tapped: lots, market or limit, one button. */
 export function OrderSheet({ accountId, market, selection, setups = [], equity = null, onSide, onClose, onPlaced }: Props) {
   const [budget, setBudget] = useState(() => readPref('paper_risk_budget') || '');
@@ -38,6 +51,13 @@ export function OrderSheet({ accountId, market, selection, setups = [], equity =
   const lots = parseInt(form.lots, 10) || 0;
   const symbol = selection.instrument ? instSymbol(selection.instrument) : (market && market.symbol) || 'NIFTY';
   const lotSize = (market && (market.symbol || 'NIFTY') === symbol && market.lotSize) || INDEX_INFO[symbol].lotSize;
+
+  // give the focus back to the price that opened the sheet when it closes (runs before the effect that moves it in)
+  useEffect(() => {
+    if (!open) return undefined;
+    const opener = document.activeElement;
+    return () => { if (opener instanceof HTMLElement && opener.isConnected) opener.focus(); };
+  }, [open]);
 
   // every pick starts a fresh order: 1 lot, market, the limit price set to the current price
   useEffect(() => {
@@ -55,6 +75,7 @@ export function OrderSheet({ accountId, market, selection, setups = [], equity =
     if (!open) return undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { onClose(); return; }
+      if (e.key === 'Tab') { keepFocusIn(ref.current, e); return; }
       if (e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
       const k = e.key.toLowerCase();
       if (k === 'b') onSide('BUY');
@@ -85,7 +106,7 @@ export function OrderSheet({ accountId, market, selection, setups = [], equity =
     if (!selection.instrument || !accountId || busy) return;
     setBusy(true);
     setError('');
-    const r = await api<PlaceResult>(`/accounts/${encodeURIComponent(accountId)}/orders`, { method: 'POST', body: buildOrder(form, { instrument: selection.instrument, side: selection.side }) });
+    const r = await postOrder<PlaceResult>(`/accounts/${encodeURIComponent(accountId)}/orders`, buildOrder(form, { instrument: selection.instrument, side: selection.side }));
     setBusy(false);
     if (!r.ok) { setError(r.error || 'Order refused.'); return; }
     const verb = r.order.side === 'BUY' ? 'Bought' : 'Sold';

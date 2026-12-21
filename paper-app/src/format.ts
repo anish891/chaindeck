@@ -81,7 +81,8 @@ const ORDER_WHY: Record<string, string> = {
   OCO_FILLED: 'other leg filled',
   END_OF_DAY: 'end of day',
   EXPIRED_CONTRACT: 'contract expired',
-  USER: 'by you'
+  USER: 'by you',
+  DAILY_LOSS_LIMIT: 'daily loss limit reached'
 };
 
 export function statusText(o: { status: string; statusReason?: string | null }): string {
