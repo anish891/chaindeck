@@ -23,7 +23,7 @@ export const CHECK_TARGETS = {
   pcr_recompute: ['ksPcr', 'mPCR'],
   oi_totals: ['mCallOI', 'mPutOI'],
   max_pain: ['ksPain'],
-  parity: ['mStraddle'],
+  parity: ['mStraddlePrice'],
   basis: [],
   day_range: ['ksDay']
 };

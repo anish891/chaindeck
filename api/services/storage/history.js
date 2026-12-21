@@ -114,7 +114,7 @@ async function getSessions(limit = 100, symbol = 'NIFTY') {
  * Persist one snapshot per NSE data timestamp. Safe to call on every request:
  * the common path (already recorded) never touches the network.
  */
-async function recordSnapshot(d, vector) {
+async function recordSnapshot(d) {
   const symbol = d.symbol || 'NIFTY';
   const p = ns(symbol);
   const memoKey = `${symbol}|${d.expiry}`;
@@ -129,7 +129,7 @@ async function recordSnapshot(d, vector) {
   if (!claimed) return { recorded: false, reason: 'claimed-elsewhere' };
 
   const t = new Date(asOf).getTime();
-  const { ymd, mins, isWeekday } = istNow(new Date(asOf));
+  const { ymd } = istNow(new Date(asOf));
   const seriesKey = `${p}:s:${ymd}:${d.expiry}`;
 
   try {
@@ -147,10 +147,22 @@ async function recordSnapshot(d, vector) {
   store.set(claimKey, '1', 24 * 3600).catch(() => {}); // data is safe: keep the claim for the full day to dedupe other instances
   if (symbol === 'NIFTY') store.set('oi:lastsnap', String(t), 3 * 24 * 3600).catch(() => {}); // for the snapshot-age monitor endpoint
 
-  if (isWeekday && mins >= SESSION_SAVE_FROM_MINS && vector) {
-    await saveSession(buildSessionRecord(d, vector, ymd), symbol);
-  }
   return { recorded: true, date: ymd, t };
+}
+
+/**
+ * The day's summary (what "similar sessions" compares against), written from 15:20 IST on. Only the cron job calls this,
+ * never a page request: a visitor looking at a far expiry must not decide what the day is remembered as. For the same
+ * reason only the nearest expiry counts.
+ */
+async function saveDailySession(d, vector) {
+  const asOf = d.dataAsOf || d.fetchedAt;
+  if (!asOf || !vector || !d.strikes?.length) return { saved: false, reason: 'no-data' };
+  if (!d.allExpiries?.length || d.expiry !== d.allExpiries[0]) return { saved: false, reason: 'not-nearest-expiry' };
+  const { ymd, mins, isWeekday } = istNow(new Date(asOf));
+  if (!isWeekday || mins < SESSION_SAVE_FROM_MINS) return { saved: false, reason: 'before-close' };
+  await saveSession(buildSessionRecord(d, vector, ymd), d.symbol || 'NIFTY');
+  return { saved: true, date: ymd };
 }
 
 /**
@@ -248,7 +260,8 @@ function pickReplayFrames(points, minutes = REPLAY_FRAME_MIN) {
  * frames every 10 minutes, trimmed to strikes near that frame's spot. Frames whose strike data has expired are left
  * out, so a day older than STRIKES_TTL comes back with points but no frames.
  */
-async function getExpiryReplay(expiry, symbol = 'NIFTY') {
+const getExpiryReplay = (expiry, symbol = 'NIFTY') => remember(replayCache, `${symbol}|${expiry}`, REPLAY_CACHE_MS, 6, () => readExpiryReplay(expiry, symbol));
+async function readExpiryReplay(expiry, symbol) {
   const p = ns(symbol);
   const reach = REPLAY_REACH_STRIKES * (STRIKE_STEP[symbol] || 50);
   const m = /^(\d{2})-([A-Z][a-z]{2})-(\d{4})$/.exec(expiry || '');
@@ -271,30 +284,51 @@ async function getExpiryReplay(expiry, symbol = 'NIFTY') {
 const COLS = ['strike', 'ceOI', 'peOI', 'ceChg', 'peChg', 'ceLtp', 'peLtp', 'ceIv', 'peIv'];
 const rowToObject = r => Object.fromEntries(COLS.map((c, i) => [c, r[i]]));
 
+/** Share one result (or one read in progress) between callers for `ttlMs`; keeps at most `max` keys. Failures are not kept. */
+function remember(cache, key, ttlMs, max, read) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.value;
+  const value = read();
+  cache.delete(key);
+  cache.set(key, { at: Date.now(), value });
+  value.catch(() => { if (cache.get(key)?.value === value) cache.delete(key); });
+  while (cache.size > max) cache.delete(cache.keys().next().value);
+  return value;
+}
+const strikeDayCache = new Map();
+const replayCache = new Map();
+const STRIKE_DAY_CACHE_MS = 30 * 1000; // as long as the response is cached at the edge
+const REPLAY_CACHE_MS = 10 * 60 * 1000; // a past day never changes
+
 /**
- * One strike's OI / price / IV across the day, sampled to at most `maxSamples` snapshots
- * (always including the first and last) so a drill-down costs ~60 reads, not ~400.
+ * A day's strike tables, sampled to at most `maxSamples` snapshots (always including the first and last). Reading them
+ * costs ~60 storage commands whatever strike is asked for, so one read serves every strike of that expiry.
  */
-async function getStrikeHistory(expiry, strike, date = null, maxSamples = 60, symbol = 'NIFTY') {
+async function readStrikeDay(expiry, date, maxSamples, symbol) {
   const p = ns(symbol);
   const day = date || await store.get(`${p}:latest:${expiry}`);
-  if (!day) return { date: null, expiry, strike, samples: [] };
+  if (!day) return { day: null, tables: [] };
 
   const rows = await store.lrange(`${p}:s:${day}:${expiry}`, 0, -1);
   const points = sortedUnique(rows);
-  if (points.length === 0) return { date: day, expiry, strike, samples: [] };
+  if (points.length === 0) return { day, tables: [] };
 
   const stride = Math.max(1, Math.ceil(points.length / maxSamples));
   const picked = points.filter((_, i) => i % stride === 0);
   if (picked[picked.length - 1] !== points[points.length - 1]) picked.push(points[points.length - 1]);
 
   const blobs = await store.pipeline(picked.map(pk => ['GET', `${p}:k:${expiry}:${pk.t}`]));
+  return { day, tables: picked.map((pk, i) => ({ t: pk.t, spot: pk.spot, rows: (blobs[i] && safeParse(blobs[i])) || [] })) };
+}
+
+/** One strike's OI / price / IV across the day. */
+async function getStrikeHistory(expiry, strike, date = null, maxSamples = 60, symbol = 'NIFTY') {
+  const { day, tables } = await remember(strikeDayCache, `${symbol}|${expiry}|${date || ''}|${maxSamples}`, STRIKE_DAY_CACHE_MS, 8, () => readStrikeDay(expiry, date, maxSamples, symbol));
   const samples = [];
-  picked.forEach((pk, i) => {
-    const table = blobs[i] ? safeParse(blobs[i]) : null;
-    const row = table && table.find(r => r[0] === strike);
-    if (row) samples.push({ t: pk.t, spot: pk.spot, ...rowToObject(row) });
-  });
+  for (const { t, spot, rows } of tables) {
+    const row = rows.find(r => r[0] === strike);
+    if (row) samples.push({ t, spot, ...rowToObject(row) });
+  }
   return { date: day, expiry, strike, samples };
 }
 
@@ -326,6 +360,7 @@ module.exports = {
   backend: store.backend,
   configured: store.configured,
   recordSnapshot,
+  saveDailySession,
   getIntraday,
   getStrikeHistory,
   listExpiryReplays,

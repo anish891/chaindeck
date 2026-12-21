@@ -4,7 +4,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ChainDeck: NIFTY Options Analytics</title>
+  <title>ChainDeck: NIFTY and SENSEX Options Analytics</title>
+  <meta name="description" content="Live NIFTY and SENSEX option chain analytics: open interest, PCR, max pain, gamma exposure, implied volatility, support and resistance, and expiry-day tools." />
+  <link rel="canonical" href="/" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="ChainDeck" />
+  <meta property="og:title" content="ChainDeck: NIFTY and SENSEX Options Analytics" />
+  <meta property="og:description" content="Live option chain analytics for NIFTY and SENSEX: open interest, max pain, gamma exposure, implied volatility and expiry-day tools." />
   <link rel="stylesheet" href="/css/styles.css" />
   <script defer src="/vendor/chart.umd.js"></script>
   <script defer src="/vendor/lightweight-charts.standalone.production.js"></script>
@@ -19,7 +26,7 @@
 
   <!-- Top bar -->
   <div class="topbar">
-    <a href="/" target="_blank" rel="noopener noreferrer" class="logo">Chain<span>Deck</span></a>
+    <a href="/" class="logo">Chain<span>Deck</span></a>
     <div class="live-dot" id="liveDot"></div>
     <div class="status-text" id="statusText">Connecting…</div>
 
@@ -36,7 +43,7 @@
         <span class="bell-badge" id="alertBadge" hidden>0</span>
       </button>
       <div class="dropdown" id="exportDropdown">
-        <button class="dropdown-toggle" data-click="toggleExportMenu" title="Export Data & Analytics" aria-label="Export">
+        <button type="button" class="dropdown-toggle" id="exportToggle" data-click="toggleExportMenu" aria-expanded="false" aria-controls="exportMenu" title="Export Data & Analytics" aria-label="Export">
           <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg><span class="btn-label"> Export</span> <span class="dropdown-caret">▾</span>
         </button>
         <div class="dropdown-menu" id="exportMenu">
@@ -65,11 +72,11 @@
         <option value="NIFTY" selected>NIFTY 50</option>
         <option value="SENSEX">SENSEX</option>
       </select>
-      <label class="interval-label">Expiry</label>
+      <label class="interval-label" for="expirySelect">Expiry</label>
       <select id="expirySelect" data-change="onExpiryChange" aria-label="Expiry">
         <option value="">Loading…</option>
       </select>
-      <label class="interval-label">Refresh</label>
+      <label class="interval-label" for="intervalSelect">Refresh</label>
       <select id="intervalSelect" data-change="onIntervalChange" aria-label="Refresh interval">
         <option value="3000" selected>3s</option>
         <option value="5000">5s</option>
@@ -81,6 +88,9 @@
       </button>
     </div>
   </div>
+
+  <main>
+  <h1 class="sr-only">ChainDeck: NIFTY and SENSEX options analytics</h1>
 
   <!-- Sticky key-numbers strip -->
   <div class="keystrip" id="keyStrip">
@@ -104,11 +114,11 @@
   <div id="premarketSection" class="section" hidden>
     <div class="panel">
       <div class="panel-head">
-        <div class="panel-title">
+        <h2 class="panel-title">
           <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2"/></svg>
           Before the Open
           <span data-explain="premarket"></span>
-        </div>
+        </h2>
         <span class="panel-note">07:15 to 09:15 IST</span>
       </div>
       <div id="premarketBody"></div>
@@ -117,14 +127,14 @@
 
   <!-- AT A GLANCE: four plain cards -->
   <div id="glanceSection" class="section">
-    <div id="glanceCards" class="glance-grid" aria-live="polite"></div>
+    <div id="glanceCards" class="glance-grid"></div>
   </div>
 
   <!-- SMART MONEY FLOW -->
   <div id="unusualFlowSection" class="section unusual-flow-container">
     <div class="panel flow-panel">
       <div class="flow-head">
-        <span class="flow-title" data-explain="smartFlow"><svg class="ico" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Smart Money Flow</span>
+        <span class="flow-title" role="heading" aria-level="2" data-explain="smartFlow"><svg class="ico" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Smart Money Flow</span>
         <span class="panel-note">Open interest moves over the last 5 minutes, near spot</span>
       </div>
       <div id="flowBody"><div class="empty-note">Scanning for OI moves...</div></div>
@@ -135,11 +145,11 @@
   <div id="priceChartSection" class="section">
     <div class="panel">
       <div class="panel-head">
-        <div class="panel-title">
+        <h2 class="panel-title">
           <svg class="ico" viewBox="0 0 24 24"><path d="M6 4v3M6 15v5M6 7h0M4 7h4v8H4zM14 3v4M14 17v4M12 7h4v10h-4zM20 8v3M20 16v4M18 11h4v5h-4z"/></svg>
           Price, Levels and Patterns
           <span data-explain="priceChart"></span>
-        </div>
+        </h2>
         <div class="chart-controls">
           <div class="seg" role="group" aria-label="Timeframe">
             <button type="button" class="seg-btn" data-tf="5m" data-click="setChartTimeframe:5m">5m</button>
@@ -157,7 +167,7 @@
         <label><input type="checkbox" data-layer="allPatterns" data-change="toggleChartLayer"> Show every pattern</label>
       </div>
       <div id="chartLegend" class="chart-legend"></div>
-      <div id="priceChart" class="price-chart"></div>
+      <div id="priceChart" class="price-chart" role="img" aria-label="NIFTY price candles with support and resistance zones. The same levels are listed in the ladder below."></div>
       <div class="panel-note" id="chartNote">Loading chart data...</div>
     </div>
   </div>
@@ -165,11 +175,11 @@
   <div id="levelsSignalsSection" class="section pair-grid">
     <div class="panel">
       <div class="panel-head">
-        <div class="panel-title">
+        <h2 class="panel-title">
           <svg class="ico" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="7" cy="18" r="1.5"/></svg>
           Support and Resistance Ladder
           <span data-explain="levelLadder"></span>
-        </div>
+        </h2>
       </div>
       <div id="levelLadder" class="level-ladder"></div>
       <details class="pattern-stats-wrap">
@@ -179,18 +189,18 @@
     </div>
     <div class="panel">
       <div class="panel-head">
-        <div class="panel-title">
+        <h2 class="panel-title">
           <svg class="ico" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
           Reversal Signals
           <span data-explain="signals"></span>
-        </div>
+        </h2>
       </div>
       <div id="signalsList" class="signals-list"></div>
       <div class="panel-head subhead">
-        <div class="panel-title">
+        <h2 class="panel-title">
           Buying and selling interest zones
           <span data-explain="actionZones"></span>
-        </div>
+        </h2>
       </div>
       <div id="actionZones" class="signals-list"></div>
       <details class="pattern-stats-wrap">
@@ -225,11 +235,11 @@
   <div id="tradeSetupBannerSection" class="section">
     <div class="panel panel-raised">
       <div class="panel-head">
-        <div class="panel-title">
+        <h2 class="panel-title">
           <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>
           <span data-explain="tradeSetup">Live Trade Setup &amp; Tactical Action Plan</span>
           <span id="setupBiasBadge" class="pill pill-bull">Bias: n/a</span>
-        </div>
+        </h2>
         <span class="panel-note">Auto-synthesized from CPR, GEX Zero-Gamma, PCR RoC &amp; Straddle Bounds</span>
       </div>
       <div class="setup-grid">
@@ -262,7 +272,7 @@
       <div
         style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
         <div style="display: flex; align-items: center; gap: 8px;">
-          <span
+          <span role="heading" aria-level="2"
             style="font-size: 13px; font-weight: 700; color: var(--accent); display: flex; align-items: center; gap: 6px;">
             <span data-icon="target"></span>ATM Straddle Price & Intraday Expected Move Calculator
           </span>
@@ -282,46 +292,46 @@
       <div
         style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px;">
         <div style="background: var(--bg); padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border);">
-          <div style="font-size: 10px; color: var(--muted); text-transform: uppercase; font-weight: 600;">ATM CE / PE
+          <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 600;">ATM CE / PE
             Premium</div>
           <div style="font-size: 15px; font-weight: 700; color: var(--text); margin-top: 2px;">
             <span style="color: var(--bear);" id="straddleCeLtp">CE: n/a</span>
             <span style="color: var(--muted); margin: 0 4px;">|</span>
             <span style="color: var(--bull);" id="straddlePeLtp">PE: n/a</span>
           </div>
-          <div style="font-size: 10px; color: var(--muted); margin-top: 2px;">Individual Option LTPs</div>
+          <div style="font-size: 11px; color: var(--muted); margin-top: 2px;">Individual Option LTPs</div>
         </div>
 
         <div style="background: var(--bg); padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border);">
-          <div style="font-size: 10px; color: var(--muted); text-transform: uppercase; font-weight: 600;">Total Straddle
+          <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 600;">Total Straddle
             Premium</div>
           <div id="straddleTotalLtp" style="font-size: 18px; font-weight: 700; color: var(--accent); margin-top: 2px;">n/a
           </div>
-          <div style="font-size: 10px; color: var(--muted); margin-top: 2px;">
+          <div style="font-size: 11px; color: var(--muted); margin-top: 2px;">
             Prev session ATM: <span id="straddleOpenPrice">n/a</span> · <span id="straddleDayChg">n/a</span>
           </div>
         </div>
 
         <div style="background: var(--bg); padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border);">
-          <div style="font-size: 10px; color: var(--muted); text-transform: uppercase; font-weight: 600;">Expected Move
+          <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 600;">Expected Move
             to Expiry (about 50% range)</div>
           <div id="straddleExpectedMove"
             style="font-size: 16px; font-weight: 700; color: var(--warn); margin-top: 2px;">± n/a pts (n/a)</div>
-          <div style="font-size: 10px; color: var(--muted); margin-top: 2px;">
+          <div style="font-size: 11px; color: var(--muted); margin-top: 2px;">
             <span style="font-family: monospace;">0.85 × Straddle</span> · ≈ <span id="straddleDailyMove">n/a</span> pts/day
           </div>
         </div>
 
         <div style="background: var(--bg); padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border);">
-          <div style="font-size: 10px; color: var(--muted); text-transform: uppercase; font-weight: 600;">Expected
+          <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 600;">Expected
             Bounds (Expiry)</div>
           <div id="straddleRangeBounds" style="font-size: 14px; font-weight: 700; color: var(--text); margin-top: 2px;">
             n/a</div>
-          <div style="font-size: 10px; color: var(--muted); margin-top: 2px;">
+          <div style="font-size: 11px; color: var(--muted); margin-top: 2px;">
             Lower <span style="color: var(--bull);" id="straddleLowerBound">n/a</span> to Upper <span
               style="color: var(--bear);" id="straddleUpperBound">n/a</span>
           </div>
-          <div style="font-size: 10px; color: var(--muted); margin-top: 2px;">
+          <div style="font-size: 11px; color: var(--muted); margin-top: 2px;">
             1σ (about 68%): <span id="straddleSigmaBounds">n/a</span>
           </div>
         </div>
@@ -353,17 +363,17 @@
       <div
         style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
         <div style="display: flex; align-items: center; gap: 8px;">
-          <span
+          <span role="heading" aria-level="2"
             style="font-size: 13px; font-weight: 700; color: var(--accent); display: flex; align-items: center; gap: 6px;">
             <span data-icon="bar-chart"></span>Market-Implied Expiry Probability (Breeden-Litzenberger PDF)
           </span>
           <span data-explain="impliedProb"></span>
           <span
-            style="background: rgba(139,92,246,0.15); color: #a78bfa; font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 4px;">
+            style="background: rgba(139,92,246,0.15); color: var(--violet); font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px;">
             QUANT MODEL
           </span>
         </div>
-        <span style="font-size: 10px; color: var(--muted);">Derived from 2nd numerical derivative of call price surface:
+        <span style="font-size: 11px; color: var(--muted);">Derived from 2nd numerical derivative of call price surface:
           ∂²C / ∂K²</span>
       </div>
 
@@ -371,34 +381,35 @@
       <div
         style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;">
         <div style="background: var(--bg); padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border);">
-          <div style="font-size: 10px; color: var(--muted); text-transform: uppercase; font-weight: 600;">Most Likely
+          <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 600;">Most Likely
             Expiry</div>
           <div id="pdfModeStrike" style="font-size: 18px; font-weight: 700; color: var(--accent); margin-top: 2px;">n/a
           </div>
-          <div style="font-size: 10px; color: var(--muted); margin-top: 2px;">Peak Implied Density (Mode)</div>
+          <div style="font-size: 11px; color: var(--muted); margin-top: 2px;">Peak Implied Density (Mode)</div>
         </div>
 
         <div style="background: var(--bg); padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border);">
-          <div style="font-size: 10px; color: var(--muted); text-transform: uppercase; font-weight: 600;">68% Confidence
+          <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 600;">68% Confidence
             Range</div>
           <div id="pdf68Range" style="font-size: 15px; font-weight: 700; color: var(--bull); margin-top: 2px;">n/a</div>
-          <div style="font-size: 10px; color: var(--muted); margin-top: 2px;">1-Sigma Expected Expiry Zone</div>
+          <div style="font-size: 11px; color: var(--muted); margin-top: 2px;">1-Sigma Expected Expiry Zone</div>
         </div>
 
         <div style="background: var(--bg); padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border);">
-          <div style="font-size: 10px; color: var(--muted); text-transform: uppercase; font-weight: 600;">95% Confidence
+          <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 600;">95% Confidence
             Range</div>
           <div id="pdf95Range" style="font-size: 15px; font-weight: 700; color: var(--warn); margin-top: 2px;">n/a</div>
-          <div style="font-size: 10px; color: var(--muted); margin-top: 2px;">2-Sigma Tail Risk Zone</div>
+          <div style="font-size: 11px; color: var(--muted); margin-top: 2px;">2-Sigma Tail Risk Zone</div>
         </div>
 
         <div style="background: var(--bg); padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border);">
-          <div style="font-size: 10px; color: var(--muted); text-transform: uppercase; font-weight: 600;">ATM ±1.5% Stay
+          <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 600;">ATM ±1.5% Stay
             Probability</div>
-          <div id="pdfStayProbability" style="font-size: 18px; font-weight: 700; color: #a78bfa; margin-top: 2px;">n/a
+          <div id="pdfStayProbability" style="font-size: 18px; font-weight: 700; color: var(--violet); margin-top: 2px;">n/a
           </div>
-          <div style="font-size: 10px; color: var(--muted); margin-top: 2px;">Rangebound Holding Chance</div>
+          <div style="font-size: 11px; color: var(--muted); margin-top: 2px;">Rangebound Holding Chance</div>
         </div>
+      </div>
     </div>
   </div>
 
@@ -408,17 +419,17 @@
       <div
         style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
         <div style="display: flex; align-items: center; gap: 8px;">
-          <span
+          <span role="heading" aria-level="2"
             style="font-size: 13px; font-weight: 700; color: var(--accent); display: flex; align-items: center; gap: 6px;">
             Intraday Trend &amp; Breakout Scoring
           </span>
           <span data-explain="mlTrend"></span>
           <span id="mlSignalBadge"
-            style="background: rgba(16,185,129,0.15); color: var(--bull); font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 4px;">
+            style="background: rgba(16,185,129,0.15); color: var(--bull); font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px;">
             Signal: Analyzing…
           </span>
         </div>
-        <span style="font-size: 10px; color: var(--muted);">Hand-weighted scoring model (not trained) · relative scores, not calibrated probabilities</span>
+        <span style="font-size: 11px; color: var(--muted);">Hand-weighted scoring model (not trained) · relative scores, not calibrated probabilities</span>
       </div>
 
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px;">
@@ -426,7 +437,7 @@
         <div style="background: var(--bg); padding: 12px 14px; border-radius: 6px; border: 1px solid var(--border);">
           <div
             style="font-size: 11px; font-weight: 700; color: var(--text); margin-bottom: 8px; display: flex; justify-content: space-between;">
-            <span class="with-ico"><span data-icon="trending-up"></span>15-30m Directional Probability</span>
+            <span class="with-ico"><span data-icon="trending-up"></span>15-30m Direction Score</span>
             <span id="mlDirectionConfidence" style="color: var(--accent);">Signal agreement: n/a</span>
           </div>
 
@@ -441,7 +452,7 @@
               title="Bearish"></div>
           </div>
 
-          <div style="display: flex; justify-content: space-between; font-size: 10px; font-weight: 600;">
+          <div style="display: flex; justify-content: space-between; font-size: 11px; font-weight: 600;">
             <span class="with-ico" style="color: var(--bull);"><span data-icon="trending-up"></span>Bullish: <strong id="mlPctBull">n/a</strong></span>
             <span class="with-ico" style="color: var(--warn);"><span data-icon="scale"></span>Neutral: <strong id="mlPctNeut">n/a</strong></span>
             <span class="with-ico" style="color: var(--bear);"><span data-icon="trending-down"></span>Bearish: <strong id="mlPctBear">n/a</strong></span>
@@ -452,7 +463,7 @@
         <div style="background: var(--bg); padding: 12px 14px; border-radius: 6px; border: 1px solid var(--border);">
           <div
             style="font-size: 11px; font-weight: 700; color: var(--text); margin-bottom: 8px; display: flex; justify-content: space-between;">
-            <span class="with-ico"><span data-icon="zap"></span>Market Regime Probability</span>
+            <span class="with-ico"><span data-icon="zap"></span>Market Regime Score</span>
             <span id="mlStateLabel" style="color: var(--accent);">Analyzing…</span>
           </div>
 
@@ -465,9 +476,9 @@
               title="Rangebound"></div>
           </div>
 
-          <div style="display: flex; justify-content: space-between; font-size: 10px; font-weight: 600;">
-            <span class="with-ico" style="color: #a78bfa;"><span data-icon="expand"></span>Breakout Expansion: <strong id="mlPctBreakout">n/a</strong></span>
-            <span class="with-ico" style="color: #3b82f6;"><span data-icon="target"></span>Rangebound Reversion: <strong id="mlPctRangebound">n/a</strong></span>
+          <div style="display: flex; justify-content: space-between; font-size: 11px; font-weight: 600;">
+            <span class="with-ico" style="color: var(--violet);"><span data-icon="expand"></span>Breakout Expansion: <strong id="mlPctBreakout">n/a</strong></span>
+            <span class="with-ico" style="color: var(--accent);"><span data-icon="target"></span>Rangebound Reversion: <strong id="mlPctRangebound">n/a</strong></span>
           </div>
         </div>
       </div>
@@ -482,7 +493,7 @@
   <div class="metrics-dashboard" id="metricsRow">
     <!-- CARD 1: PRICE & RANGE -->
     <div class="dashboard-card">
-      <div class="card-header">Price & Range</div>
+      <h2 class="card-header">Price & Range</h2>
       <div class="card-body">
         <div class="metric-row">
           <div class="metric-item">
@@ -506,7 +517,7 @@
 
     <!-- CARD 2: SENTIMENT & BIAS -->
     <div class="dashboard-card">
-      <div class="card-header">Sentiment & Bias</div>
+      <h2 class="card-header">Sentiment & Bias</h2>
       <div class="card-body">
         <div class="metric-row">
           <div class="metric-item">
@@ -524,7 +535,7 @@
           </div>
         </div>
         <div class="metric-sub-stats"
-          style="margin-top: 4px; display: flex; justify-content: space-between; align-items: center; font-size: 10px;">
+          style="margin-top: 4px; display: flex; justify-content: space-between; align-items: center; font-size: 11px;">
           <span>Near: <strong id="mNtmPcr">n/a</strong> | Vol: <strong id="mVolPcr">n/a</strong></span>
           <span title="PCR change over the last 5 and 15 minutes">PCR RoC: <span id="mPcrRoc" style="font-weight: 600;">5m: n/a
               | 15m: n/a</span></span>
@@ -534,7 +545,7 @@
 
     <!-- CARD 3: OPEN INTEREST -->
     <div class="dashboard-card">
-      <div class="card-header" data-explain="oiVelocity">Open Interest & Velocity</div>
+      <h2 class="card-header" data-explain="oiVelocity">Open Interest & Velocity</h2>
       <div class="card-body">
         <div class="metric-row">
           <div class="metric-item">
@@ -549,7 +560,7 @@
           </div>
         </div>
         <div class="metric-sub-stats"
-          style="margin-top: 4px; display: flex; justify-content: space-between; align-items: center; font-size: 10px;">
+          style="margin-top: 4px; display: flex; justify-content: space-between; align-items: center; font-size: 11px;">
           <span title="Call OI change over the last 5 and 15 minutes">CE RoC: <span id="mCallRoc" style="font-weight: 600;">5m: n/a
               | 15m: n/a</span></span>
           <span title="Put OI change over the last 5 and 15 minutes">PE RoC: <span id="mPutRoc" style="font-weight: 600;">5m: n/a
@@ -560,7 +571,7 @@
 
     <!-- CARD 4: KEY LEVELS -->
     <div class="dashboard-card">
-      <div class="card-header">Key Levels</div>
+      <h2 class="card-header">Key Levels</h2>
       <div class="card-body">
         <div class="metric-row">
           <div class="metric-item">
@@ -577,12 +588,12 @@
           <div class="metric-item">
             <span class="label" data-explain="walls">Max Call (Res)</span>
             <span class="val-small bear" id="mMaxCall">n/a</span>
-            <span class="sub" style="font-size: 8px;">Strength: <span id="mResStrength">n/a</span>%</span>
+            <span class="sub" style="font-size: 11px;">Strength: <span id="mResStrength">n/a</span>%</span>
           </div>
           <div class="metric-item">
             <span class="label">Max Put (Sup)</span>
             <span class="val-small bull" id="mMaxPut">n/a</span>
-            <span class="sub" style="font-size: 8px;">Strength: <span id="mSupStrength">n/a</span>%</span>
+            <span class="sub" style="font-size: 11px;">Strength: <span id="mSupStrength">n/a</span>%</span>
           </div>
         </div>
         <div class="metric-row compact-row">
@@ -600,7 +611,7 @@
 
     <!-- CARD 5: CPR & PIVOTS -->
     <div class="dashboard-card">
-      <div class="card-header" data-explain="cpr">Central Pivot Range (CPR) <span id="cprSource" style="text-transform:none; letter-spacing:0; font-weight:400; margin-left:6px;"></span></div>
+      <h2 class="card-header" data-explain="cpr">Central Pivot Range (CPR) <span id="cprSource" style="text-transform:none; letter-spacing:0; font-weight:400; margin-left:6px;"></span></h2>
       <div class="card-body">
         <div class="metric-row">
           <div class="metric-item">
@@ -623,7 +634,7 @@
 
     <!-- CARD 6: GAMMA EXPOSURE (GEX) -->
     <div class="dashboard-card">
-      <div class="card-header" data-explain="gex">Gamma Exposure (GEX)</div>
+      <h2 class="card-header" data-explain="gex">Gamma Exposure (GEX)</h2>
       <div class="card-body">
         <div class="metric-row">
           <div class="metric-item">
@@ -645,7 +656,7 @@
 
     <!-- CARD 7: HISTORICAL SESSION MATCHES -->
     <div class="dashboard-card">
-      <div class="card-header" data-explain="similarSessions">Sessions That Looked Like Today</div>
+      <h2 class="card-header" data-explain="similarSessions">Sessions That Looked Like Today</h2>
       <div class="card-body">
         <div id="similarSessionsList" style="display:flex; flex-direction:column; gap:6px; font-size:11px;">
           <div style="color:var(--muted); text-align:center; padding:10px;">Matching sessions...</div>
@@ -658,10 +669,10 @@
   <div id="marketContextSection" class="section pair-grid">
     <div class="panel">
       <div class="panel-head">
-        <div class="panel-title" data-explain="sectors">
+        <h2 class="panel-title" data-explain="sectors">
           <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>
           Sector Heatmap
-        </div>
+        </h2>
         <span class="panel-note" data-explain="breadth"><span id="breadthNote">NIFTY 50 breadth: n/a</span></span>
       </div>
       <div id="sectorGrid" class="sector-grid">
@@ -670,10 +681,10 @@
     </div>
     <div class="panel">
       <div class="panel-head">
-        <div class="panel-title" data-explain="participants">
+        <h2 class="panel-title" data-explain="participants">
           <svg class="ico" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.2A5 5 0 0 1 21 19"/></svg>
           FII / DII Positions
-        </div>
+        </h2>
         <label class="panel-note" style="display:flex; align-items:center; gap:6px;">
           View
           <select id="participantMode" data-change="onParticipantModeChange">
@@ -689,7 +700,7 @@
         </table>
       </div>
       <div class="ctx-chart-wrap">
-        <canvas id="participantChart"></canvas>
+        <canvas id="participantChart" role="img" aria-label="Net index positions of FII, DII, Pro and Client over the last trading days; the table above has the figures"></canvas>
       </div>
       <div class="panel-note" id="participantNote">Source: NSE end-of-day participant-wise OI, published each evening.</div>
     </div>
@@ -699,11 +710,11 @@
   <div id="oiChartSection" class="section">
     <div class="panel">
       <div class="panel-head">
-        <div class="panel-title">
+        <h2 class="panel-title">
           <svg class="ico" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>
           OI Structure by Strike
           <span data-explain="oiStructure"></span>
-        </div>
+        </h2>
         <label class="panel-note" style="display:flex; align-items:center; gap:6px;">
           View
           <select id="oiChartMode" data-change="onOiChartModeChange">
@@ -717,7 +728,7 @@
         </label>
       </div>
       <div class="oi-chart-wrap">
-        <canvas id="oiChart"></canvas>
+        <canvas id="oiChart" role="img" aria-label="Open interest by strike for calls and puts; the option chain table has the figures"></canvas>
         <div id="oiChartEmpty" class="timeline-empty"></div>
       </div>
       <div id="oiChartSummary" class="oi-summary"></div>
@@ -728,11 +739,11 @@
   <div id="expiryDaySection" class="section">
     <div class="panel">
       <div class="panel-head">
-        <div class="panel-title">
+        <h2 class="panel-title">
           <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/><path d="M9 2h6"/></svg>
           Expiry Day
           <span data-explain="expiryDay"></span>
-        </div>
+        </h2>
         <span class="panel-note">Selected expiry, from live prices and saved snapshots</span>
       </div>
       <div id="expiryDayHead"></div>
@@ -749,18 +760,18 @@
       </div>
       <div class="xd-grid">
         <div class="xd-card">
-          <div class="xd-card-title" data-explain="expiryDecay">Straddle decay</div>
+          <h3 class="xd-card-title" data-explain="expiryDecay">Straddle decay</h3>
           <div class="vol-chart-wrap xd-chart" id="expiryDecayChartWrap">
-            <canvas id="expiryDecayChart"></canvas>
+            <canvas id="expiryDecayChart" role="img" aria-label="Straddle price through expiry day against time decay alone"></canvas>
           </div>
           <div id="expiryDecayBody"></div>
         </div>
         <div class="xd-card">
-          <div class="xd-card-title" data-explain="expiryPin">Pin risk around max pain</div>
+          <h3 class="xd-card-title" data-explain="expiryPin">Pin risk around max pain</h3>
           <div id="expiryPinBody"></div>
         </div>
         <div class="xd-card">
-          <div class="xd-card-title" data-explain="expiryGamma">Gamma near the money</div>
+          <h3 class="xd-card-title" data-explain="expiryGamma">Gamma near the money</h3>
           <div id="expiryGammaBody"></div>
         </div>
       </div>
@@ -771,30 +782,30 @@
   <div id="volPanelsSection" class="section pair-grid">
     <div class="panel">
       <div class="panel-head">
-        <div class="panel-title">
+        <h2 class="panel-title">
           <svg class="ico" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
           Rolling ATM Straddle
           <span data-explain="rollingStraddle"></span>
-        </div>
+        </h2>
         <span class="panel-note">CE + PE at each snapshot's ATM strike</span>
       </div>
       <div class="vol-chart-wrap">
-        <canvas id="straddleChart"></canvas>
+        <canvas id="straddleChart" role="img" aria-label="At-the-money straddle price through the day"></canvas>
         <div id="straddleChartEmpty" class="timeline-empty">Collecting snapshots…</div>
       </div>
       <div id="straddleSummary" class="oi-summary"></div>
     </div>
     <div class="panel">
       <div class="panel-head">
-        <div class="panel-title">
+        <h2 class="panel-title">
           <svg class="ico" viewBox="0 0 24 24"><path d="M2 12c2-6 4-6 6 0s4 6 6 0 4-6 6 0"/><path d="M2 20h20"/></svg>
           IV vs Realised Volatility
           <span data-explain="ivRv"></span>
-        </div>
-        <span class="panel-note" title="ATM IV is quoted on a 365-day calendar. It is converted to trading time (09:15 to 15:30, 252 days) so it compares like with like against intraday realised vol, which leaves out overnight gaps. Exchange holidays are not modelled.">Trading-time basis, annualised</span>
+        </h2>
+        <span class="panel-note" title="ATM IV is quoted on a 365-day calendar. It is converted to trading time (09:15 to 15:30, 252 days) so it compares like with like against intraday realised vol, which leaves out overnight gaps. Weekends and exchange holidays are left out.">Trading-time basis, annualised</span>
       </div>
       <div class="vol-chart-wrap">
-        <canvas id="ivRvChart"></canvas>
+        <canvas id="ivRvChart" role="img" aria-label="Implied volatility against realised volatility through the day"></canvas>
         <div id="ivRvChartEmpty" class="timeline-empty">Collecting snapshots…</div>
       </div>
       <div id="ivRvSummary" class="oi-summary"></div>
@@ -805,12 +816,12 @@
   <div id="timelineSection" class="section">
     <div class="panel">
       <div class="panel-head">
-        <div class="panel-title">
+        <h2 class="panel-title">
           <svg class="ico" viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 8-9M3 21h18"/></svg>
           Intraday Timeline
           <span data-explain="timeline"></span>
           <span id="historyChip" class="pill pill-accent">History: n/a</span>
-        </div>
+        </h2>
         <label class="panel-note" style="display:flex; align-items:center; gap:6px;">
           Overlay
           <select id="timelineMetric" data-change="onTimelineMetricChange">
@@ -827,7 +838,7 @@
         </label>
       </div>
       <div style="position:relative; height:230px;">
-        <canvas id="timelineChart"></canvas>
+        <canvas id="timelineChart" role="img" aria-label="Spot and the selected metric through the day"></canvas>
         <div id="timelineEmpty" class="timeline-empty">Collecting snapshots…</div>
       </div>
     </div>
@@ -841,7 +852,7 @@
     </div>
     <span class="pcr-val" id="pcrVal">n/a</span>
     <span class="pcr-sent" id="pcrSent">n/a</span>
-    <span style="margin-left:auto; color:var(--muted); font-size:10px;">Bullish &gt;1.2 · Neutral 0.8–1.2 · Bearish
+    <span style="margin-left:auto; color:var(--muted); font-size: 11px;">Bullish &gt;1.2 · Neutral 0.8–1.2 · Bearish
       &lt;0.8</span>
   </div>
 
@@ -855,7 +866,7 @@
   <!-- Table -->
   <div style="padding: 10px 20px 0 20px; display: flex; justify-content: space-between; align-items: center;">
     <div style="font-size: 13px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px;">
-      <span>Live Option Chain & Option Greeks</span>
+      <h2 style="font: inherit;">Live Option Chain &amp; Option Greeks</h2>
     </div>
     <div style="display: flex; align-items: center; gap: 8px; font-size: 11px;">
       <label
@@ -876,21 +887,21 @@
           <th colspan="5" id="putHeaderColspan" class="put-head">PUTS</th>
         </tr>
         <tr class="thead-cols">
-          <th class="right greeks-col hidden-greeks" data-click="sortTable:callDelta">Delta (Δ)</th>
-          <th class="right greeks-col hidden-greeks" data-click="sortTable:callTheta">Theta (Θ)</th>
-          <th class="right" data-click="sortTable:callChgOI">Chg OI</th>
-          <th class="right" data-click="sortTable:callOI">OI</th>
-          <th class="right" data-click="sortTable:callIV">IV%</th>
-          <th class="right" data-click="sortTable:callLTP">LTP</th>
-          <th class="right" data-click="sortTable:callBid">Bid/Ask</th>
+          <th scope="col" class="right greeks-col hidden-greeks" data-click="sortTable:callDelta"><button type="button" class="th-sort">Delta (Δ)</button></th>
+          <th scope="col" class="right greeks-col hidden-greeks" data-click="sortTable:callTheta"><button type="button" class="th-sort">Theta (Θ)</button></th>
+          <th scope="col" class="right" data-click="sortTable:callChgOI"><button type="button" class="th-sort">Chg OI</button></th>
+          <th scope="col" class="right" data-click="sortTable:callOI"><button type="button" class="th-sort">OI</button></th>
+          <th scope="col" class="right" data-click="sortTable:callIV"><button type="button" class="th-sort">IV%</button></th>
+          <th scope="col" class="right" data-click="sortTable:callLTP"><button type="button" class="th-sort">LTP</button></th>
+          <th scope="col" class="right" data-click="sortTable:callBid"><button type="button" class="th-sort">Bid/Ask</button></th>
           <th class="center">Strike</th>
-          <th class="right" data-click="sortTable:putBid">Bid/Ask</th>
-          <th class="right" data-click="sortTable:putLTP">LTP</th>
-          <th class="right" data-click="sortTable:putIV">IV%</th>
-          <th class="right" data-click="sortTable:putOI">OI</th>
-          <th class="right" data-click="sortTable:putChgOI">Chg OI</th>
-          <th class="right greeks-col hidden-greeks" data-click="sortTable:putDelta">Delta (Δ)</th>
-          <th class="right greeks-col hidden-greeks" data-click="sortTable:putTheta">Theta (Θ)</th>
+          <th scope="col" class="right" data-click="sortTable:putBid"><button type="button" class="th-sort">Bid/Ask</button></th>
+          <th scope="col" class="right" data-click="sortTable:putLTP"><button type="button" class="th-sort">LTP</button></th>
+          <th scope="col" class="right" data-click="sortTable:putIV"><button type="button" class="th-sort">IV%</button></th>
+          <th scope="col" class="right" data-click="sortTable:putOI"><button type="button" class="th-sort">OI</button></th>
+          <th scope="col" class="right" data-click="sortTable:putChgOI"><button type="button" class="th-sort">Chg OI</button></th>
+          <th scope="col" class="right greeks-col hidden-greeks" data-click="sortTable:putDelta"><button type="button" class="th-sort">Delta (Δ)</button></th>
+          <th scope="col" class="right greeks-col hidden-greeks" data-click="sortTable:putTheta"><button type="button" class="th-sort">Theta (Θ)</button></th>
         </tr>
       </thead>
       <tbody id="chainBody">
@@ -900,6 +911,8 @@
       </tbody>
     </table>
   </div>
+
+  </main>
 
   <!-- Footer legend -->
   <div class="footer">

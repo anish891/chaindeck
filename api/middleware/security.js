@@ -81,7 +81,8 @@ function rateLimit({ windowMs, max, name = 'default' }) {
     const now = Date.now();
     if (hits.size > MAX_TRACKED) {
       for (const [ip, h] of hits) if (h.resetAt <= now) hits.delete(ip);
-      if (hits.size > MAX_TRACKED) hits.clear(); // under a flood from many addresses, favour staying up
+      // under a flood from many addresses drop the oldest, not everyone: clearing the map would reset every counter
+      for (const ip of hits.keys()) { if (hits.size <= MAX_TRACKED * 0.9) break; hits.delete(ip); }
     }
     const ip = clientIp(req);
     let h = hits.get(ip);

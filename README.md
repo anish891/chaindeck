@@ -283,6 +283,7 @@ It is a React + TypeScript app built with Vite. Source is in `paper-app/`, the b
 - **Daily loss limit (optional, per account):** set it under Accounts. Once the account is down that much on the day,
   orders that open or add to a position are refused (`DAILY_LOSS_LIMIT`) until the next session, whether they come from
   you, an AI agent or a live strategy. Orders that only reduce a position always go through.
+  Resting orders that could still open or add to a position are cancelled when the limit is reached.
 - **Option chain:** tap a price to trade. "OI and IV" adds open interest and implied volatility columns; hovering a
   price shows its bid and ask.
 - **Keyboard:** `1` `2` `3` switch Trade, Strategy lab and Performance, `A` opens Accounts, `B` / `S` pick buy or sell
@@ -307,7 +308,8 @@ It is a React + TypeScript app built with Vite. Source is in `paper-app/`, the b
   "no clear edge", and the page says so.
 - **Live:** deploy a saved strategy to an account of the same index (one strategy per account). Each minute the paper cron job checks
   it against the latest closed candle and trades through the same engine at real prices. Each live fill also records
-  what the backtest model would have priced it at, so you can see how far backtests are from reality.
+  what the backtest model would have priced it at, so you can see how far backtests are from reality. **Pause** stops new
+  entries only: an open position keeps its stop, target and exit time. **Stop** closes the position first.
 
 ### Performance
 Every account side by side (return, drawdown, win rate, profit factor, charges), and one account split by who traded
@@ -322,7 +324,7 @@ spreadsheet would treat as formulas are neutralised).
   readings (`/v1/context`), positions, orders, trades and analytics, place and cancel orders, and run backtests.
 - Every agent order must carry a reason, shown in the order history. Limits per key: 10 order requests a minute and
   300 a day, 5 backtests a minute, 120 requests a minute overall. An `Idempotency-Key` header makes a retried order
-  safe. You can pause agent trading on an account at any time; you can still trade it yourself.
+  safe (reusing a key for a different order is refused). You can pause agent trading on an account at any time; you can still trade it yourself.
 
 ---
 
@@ -347,7 +349,7 @@ spreadsheet would treat as formulas are neutralised).
   test/                   test files and helpers; test/run.js runs them all
   scripts/                developer tools (not deployed)
   ```
-- **Per-minute recorder:** point cron-job.org (or similar) at `/api/cron/snapshot` with `Authorization: Bearer <CRON_SECRET>` during market hours. To keep SENSEX history too, add a second job for `/api/cron/snapshot?symbol=SENSEX` (it roughly doubles the recorder's storage commands).
+- **Per-minute recorder:** point cron-job.org (or similar) at `/api/cron/snapshot` with `Authorization: Bearer <CRON_SECRET>` during market hours. To keep SENSEX history too, add a second job for `/api/cron/snapshot?symbol=SENSEX` (it roughly doubles the recorder's storage commands). Only this job saves the end-of-day summary behind "Sessions That Looked Like Today", from 15:20 IST on.
 - **Is the recorder alive?** `GET /api/snapshot-age` returns HTTP 503 when the last saved snapshot is more than 5 minutes old during market hours, and 200 otherwise. Point an uptime monitor at it to be alerted when the cron job stops. It reveals only that age.
 - **Trading holidays:** the list comes from Upstox's market holidays, counting days the F&O segment is shut (refreshed at most daily, falling back to a built-in 2026 list), so holidays are treated as closed everywhere: the market-hours checks, time to expiry and the trust light.
 - **Storage:** with Upstash configured, history uses roughly 5 to 7 commands a minute from the recorder, plus about 6 per open dashboard per minute. The free plan allows 500K commands a month, so check usage in the Upstash dashboard if you leave several tabs open all day.
@@ -422,7 +424,7 @@ session is saved after the close for "Sessions That Looked Like Today", the vola
   and annualised over 252 trading days of 375 minutes.
 - **Trading-time IV:** option IV is quoted on a 365-day calendar. It is converted so the same variance is spread over
   trading hours only (09:15 to 15:30 IST, weekdays), which makes it directly comparable with intraday realised
-  volatility. Exchange holidays are not modelled.
+  volatility. Weekends and exchange holidays are left out.
 - **IV percentile:** the share of saved session closing IVs at or below today's IV (shown once 5 sessions exist).
 - **Buildup:** price change and OI change taken together for each contract (expiry and strike), over distinct
   snapshots only, with put labels read from NIFTY's side.

@@ -43,6 +43,19 @@ export function attachDrawerSwipe(drawer, onClose) {
   drawer.addEventListener('pointercancel', end);
 }
 
+const openers = new WeakMap(); // drawer -> what had the focus before it opened
+/** Move the focus into a drawer when it opens, and back to where it was when it closes. Call after the class changed. */
+export function moveDrawerFocus(drawer, open) {
+  if (open) {
+    if (!drawer.contains(document.activeElement)) openers.set(drawer, document.activeElement);
+    drawer.querySelector('.ad-close, .trust-close')?.focus({ preventScroll: true });
+    return;
+  }
+  const back = openers.get(drawer);
+  openers.delete(drawer);
+  if (back && back.isConnected && (drawer.contains(document.activeElement) || document.activeElement === document.body)) back.focus({ preventScroll: true });
+}
+
 // Only one side panel (alerts, strike detail) may be open at a time.
 export function announcePanelOpen(name) {
   window.dispatchEvent(new CustomEvent('side-panel-open', { detail: name }));

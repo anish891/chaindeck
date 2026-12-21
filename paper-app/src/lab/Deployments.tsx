@@ -49,6 +49,7 @@ export function Deployments({ deployments, error, onStatus, onDelete }: Props) {
                 <span>Today <b>{d.day ? d.tradesToday : 0}/{d.strategy.entry.maxTradesPerDay}</b></span>
                 <span title={r.model.note}>Model gap <b>{gap}</b></span>
               </div>
+              {d.status === 'paused' && <div className="pt-muted">Paused: no new entries.{d.open ? ' The open position keeps its stop, target and exit time.' : ''}</div>}
               {d.open && (
                 <div className="pt-muted">
                   Open since {timeIst(d.open.entryT)} at {d.strategy.symbol || 'NIFTY'} {d.open.entrySpot}: {d.open.legs.map(l => `${l.side} ${l.strike} ${l.optionType} @ ${l.entry.toFixed(2)}`).join(', ')}

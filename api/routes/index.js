@@ -25,12 +25,20 @@ const {
 const READ_CACHE = 'public, s-maxage=3, stale-while-revalidate=10';
 const HISTORY_CACHE = 'public, s-maxage=10, stale-while-revalidate=20';
 const strictLimit = rateLimit({ windowMs: 60 * 1000, max: 20, name: 'sensitive' });
+const historyLimit = rateLimit({ windowMs: 60 * 1000, max: 30, name: 'history' }); // reads that cost dozens of storage commands
 
 /** ?symbol=NIFTY|SENSEX (case-insensitive, NIFTY when absent). null for anything else, which the caller turns into a 400. */
 function symbolOf(req) {
   const v = req.query.symbol;
   if (v === undefined) return 'NIFTY';
   return instruments.isSymbol(v) ? String(v).toUpperCase() : null;
+}
+/** The index's nearest expiry: the last result if it is recent, otherwise computed now. */
+async function nearestData(symbol) {
+  const cached = getCacheData(symbol);
+  if (cached) return cached;
+  const { raw, allExpiries, targetExpiry } = await fetchRawOptionChain(symbol);
+  return processOptionChainData(raw, allExpiries, targetExpiry, { symbol });
 }
 const BAD_SYMBOL = { ok: false, error: `symbol must be one of ${instruments.SYMBOLS.join(', ')}.` };
 
@@ -90,7 +98,7 @@ router.get('/premarket', async (req, res) => {
 
 // Past expiry days still in storage, and one of them as a replay (series + 10-minute strike frames). A past day never
 // changes, so the replay is cached for a day at the edge; the list changes once a day.
-router.get('/expiry-replay', async (req, res) => {
+router.get('/expiry-replay', historyLimit, async (req, res) => {
   const { expiry } = req.query;
   const symbol = symbolOf(req);
   if (!symbol) return res.status(400).json(BAD_SYMBOL);
@@ -121,7 +129,8 @@ router.get('/chart-analysis', async (req, res) => {
   try {
     // Stored spot history is only read if Yahoo is down (it is a fallback; reading it every time cost a storage round trip).
     const fallbackPoints = expiry && interval !== '1d' ? async () => (await history.getIntraday(expiry)).points : null;
-    const data = await chartAnalysis.analyze(interval, { d: getCacheData('NIFTY'), fallbackPoints }); // the price chart is NIFTY's
+    const d = await nearestData('NIFTY').catch(() => null); // the price chart is NIFTY's; without option data it still draws
+    const data = await chartAnalysis.analyze(interval, { d, fallbackPoints });
     res.set('Cache-Control', HISTORY_CACHE);
     res.json({ ok: true, ...data });
   } catch (err) {
@@ -178,7 +187,7 @@ router.get('/snapshot-age', async (req, res) => {
 });
 
 // One strike across the day (sampled)
-router.get('/strike-history', async (req, res) => {
+router.get('/strike-history', historyLimit, async (req, res) => {
   const { expiry, date } = req.query;
   const symbol = symbolOf(req);
   if (!symbol) return res.status(400).json(BAD_SYMBOL);
@@ -186,6 +195,8 @@ router.get('/strike-history', async (req, res) => {
   if (!isPlausibleExpiry(expiry) || !Number.isInteger(strike) || strike <= 0 || strike > 1000000) {
     return res.status(400).json({ ok: false, error: 'expiry (DD-Mon-YYYY) and an integer strike are required.' });
   }
+  const step = instruments.getIndex(symbol).strikeStep;
+  if (strike % step !== 0) return res.status(400).json({ ok: false, error: `${symbol} strikes are multiples of ${step}.` });
   if (date !== undefined && !isRecentDate(date)) return res.status(400).json({ ok: false, error: 'date must be YYYY-MM-DD.' });
   try {
     const data = await history.getStrikeHistory(expiry, strike, date || null, 60, symbol);
@@ -237,7 +248,12 @@ async function cronSnapshot(req, res) {
     // The forward log scores NIFTY's price chart signals, so only NIFTY snapshots feed it.
     const forward = symbol !== 'NIFTY' ? { skipped: 'nifty-only' } : healthy ? await forwardLog.run(data) : { skipped: 'unhealthy-data' };
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, symbol, expiry: data.expiry, dataAsOf: data.dataAsOf, persistent: history.configured, forward });
+    // The day's summary for "similar sessions". Best effort too, and only from data that passed its checks.
+    const session = !healthy ? { saved: false, reason: 'unhealthy-data' } : await history.saveDailySession(data, extractFeatureVector(data)).catch(e => {
+      console.error('cron snapshot: could not save the session summary:', e.message);
+      return { saved: false, reason: 'error' };
+    });
+    res.json({ ok: true, symbol, expiry: data.expiry, dataAsOf: data.dataAsOf, persistent: history.configured, forward, session });
   } catch (err) {
     if (err.code === 'BAD_EXPIRY') return res.status(400).json({ ok: false, error: 'Unknown expiry.' });
     return sendError(res, 502, 'Cron snapshot failed', err);
@@ -287,16 +303,13 @@ router.get('/similar-sessions', async (req, res) => {
   const symbol = symbolOf(req);
   if (!symbol) return res.status(400).json(BAD_SYMBOL);
   try {
-    let liveData = getCacheData(symbol);
-    if (!liveData) {
-      const { raw, allExpiries, targetExpiry } = await fetchRawOptionChain(symbol);
-      liveData = await processOptionChainData(raw, allExpiries, targetExpiry, { symbol });
-    }
+    const liveData = await nearestData(symbol);
     const currentVector = extractFeatureVector(liveData);
 
-    // Exclude today's own (possibly just-written) record so a session can't match itself at 100%
-    const today = istNow().ymd;
-    const pastSessions = (await history.getSessions(100, symbol)).filter(x => x.date !== today);
+    // Exclude the live data's own day (before the open and on holidays that is an earlier session) and today, so a session
+    // can't match itself at 100%
+    const own = new Set([istNow().ymd, ...(liveData.dataAsOf ? [istNow(new Date(liveData.dataAsOf)).ymd] : [])]);
+    const pastSessions = (await history.getSessions(100, symbol)).filter(x => !own.has(x.date));
 
     if (pastSessions.length === 0) {
       // No stored sessions (DB disabled/empty): say so instead of inventing history.

@@ -57,6 +57,10 @@ const mk = (minOffset, callOI) => {
   // session summary only after 15:20 IST (09:50 UTC)
   const late = mk(0, 3e6); late.dataAsOf = late.fetchedAt = new Date(Date.UTC(2026, 9, 8, 10, 0)).toISOString(); late.expiry = '27-Oct-2026';
   await history.recordSnapshot(late, [9, 9, 9]);
+  assert.strictEqual((await history.getSessions(10)).length, 0, 'recording a snapshot (any page request does) never writes the day summary');
+  assert.strictEqual((await history.saveDailySession({ ...late, allExpiries: ['01-Oct-2026', late.expiry] }, [9, 9, 9])).reason, 'not-nearest-expiry');
+  assert.strictEqual((await history.saveDailySession({ ...mk(0, 1e6), allExpiries: [mk(0, 1e6).expiry] }, [9, 9, 9])).reason, 'before-close');
+  assert.strictEqual((await history.saveDailySession({ ...late, allExpiries: [late.expiry] }, [9, 9, 9])).saved, true);
   const sessions = await history.getSessions(10);
   assert.strictEqual(sessions.length, 1);
   assert.strictEqual(sessions[0].date, '2026-10-08');

@@ -121,6 +121,11 @@ async function memCmd(args) {
 
 // ── Public API ───────────────────────────────────────────────────────────
 
+// Small server-side scripts: each runs as one atomic step (and counts as one command).
+const INCR_SCRIPT = "local n = redis.call('INCR', KEYS[1]) if tonumber(ARGV[1]) > 0 and redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end return n";
+const DEL_IF_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
+const SET_IF_LOCKED_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('SET', KEYS[2], ARGV[2]) return 1 end return 0";
+
 const cmd = configured ? upstashCmd : memCmd;
 const pipeline = configured ? upstashPipeline : cmds => Promise.all(cmds.map(memCmd));
 
@@ -147,11 +152,27 @@ module.exports = {
   async hdel(key, field) {
     return cmd(['HDEL', key, String(field)]);
   },
-  /** Add one and return the new count; the TTL is set when the key is first created (a fixed window). */
+  /**
+   * Add one and return the new count; the TTL is set when the key is first created (a fixed window). Counting and setting
+   * the TTL happen in one step on the server, so a dropped connection can never leave a counter that lives for ever.
+   */
   async incr(key, ttlSec) {
+    if (configured) return Number(await cmd(['EVAL', INCR_SCRIPT, 1, key, ttlSec || 0]));
     const n = Number(await cmd(['INCR', key]));
     if (n === 1 && ttlSec) await cmd(['EXPIRE', key, ttlSec]);
     return n;
+  },
+  /** Delete `key` only while it still holds `value` (releasing a lock that may have expired and been taken by another). */
+  async delIf(key, value) {
+    if (configured) return Number(await cmd(['EVAL', DEL_IF_SCRIPT, 1, key, String(value)]));
+    return (memGet(key, 'str')?.value ?? null) === String(value) ? cmd(['DEL', key]) : 0;
+  },
+  /** Set `key` only while the lock `lockKey` still holds `token`. False when the lock was lost, and nothing is written. */
+  async setIfLocked(lockKey, token, key, value) {
+    if (configured) return Number(await cmd(['EVAL', SET_IF_LOCKED_SCRIPT, 2, lockKey, key, String(token), String(value)])) === 1;
+    if ((memGet(lockKey, 'str')?.value ?? null) !== String(token)) return false;
+    await cmd(['SET', key, String(value)]);
+    return true;
   },
   async expire(key, ttlSec) {
     return cmd(['EXPIRE', key, ttlSec]);

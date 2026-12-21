@@ -17,7 +17,7 @@ import { inPremarketWindow, renderPremarket } from './premarket-panel.js';
 import { initExpiryReplay, loadReplayDays, replayActive, onReplayDayChange, onReplayTimeChange, replayStep, replayTogglePlay } from './expiry-replay.js';
 import { initExport, exportCSV, exportPDF, takeSnapshot, toggleExportMenu, closeExportMenu } from './export.js';
 import { initPriceChart, refreshPriceChart, setChartTimeframe, toggleChartLayer, toggleLevelsExpanded, restyleChart, currentChartSignals, chartFeedStatus, nearestChartLevels, onChartData, setSignalsPaused } from './price-chart.js';
-import { fmt, fmtK, fmtChg, pct, timeStr, getSmoothedBuildup, renderProbabilityChart, renderTimelineChart, renderOiChart, renderStraddleChart, renderIvRvChart, renderExpiryDecayChart, renderParticipantChart } from './charts.js';
+import { fmt, fmtK, fmtChg, pct, timeStr, getSmoothedBuildup, renderTimelineChart, renderOiChart, renderStraddleChart, renderIvRvChart, renderExpiryDecayChart, renderParticipantChart } from './charts.js';
 
 let currentData = null;
 let prevData = null;
@@ -567,7 +567,7 @@ function refreshTrust() {
 
 const FEED_HELP = {
   chain: 'Option chain from Upstox, timed by the index\'s last trade. Amber after 90 seconds, red after 3 minutes or when the server is showing a leftover copy because Upstox failed.',
-  candles: 'Price candles from Yahoo Finance (delayed by design). Shows how far the latest candle is behind the clock. Red when the server is showing a leftover copy or this page could not load them.',
+  candles: 'Price candles from Upstox (or Yahoo Finance, which is delayed, when Upstox has none). Shows how far the latest candle is behind the clock. Red when the server is showing a leftover copy or this page could not load them.',
   saved: 'Saved per-minute snapshots (the cron job). Amber after 3 minutes without a new point, red after 6.'
 };
 
@@ -901,7 +901,7 @@ export function renderAll() {
     const stateLabel = document.getElementById('mlStateLabel');
     if (stateLabel) {
       stateLabel.textContent = ml.marketState.stateLabel;
-      stateLabel.style.color = ml.marketState.isHighVol ? '#a78bfa' : '#3b82f6';
+      stateLabel.style.color = ml.marketState.isHighVol ? 'var(--violet)' : 'var(--accent)';
     }
 
     const barBreakout = document.getElementById('mlBarBreakout');
@@ -1116,7 +1116,7 @@ export async function fetchSimilarSessions() {
       <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.03); padding:4px 8px; border-radius:4px;">
         <div>
           <span style="font-weight:600;">${escapeHtml(m.date)}</span>
-          <span style="color:var(--muted); font-size:9px; margin-left:4px;">(PCR ${Number(m.closingPcr).toFixed(2)})</span>
+          <span style="color:var(--muted); font-size: 11px; margin-left:4px;">(PCR ${Number(m.closingPcr).toFixed(2)})</span>
         </div>
         <div style="font-weight:600;" class="${m.similarityPct > 90 ? 'bull' : m.similarityPct > 75 ? 'acc' : 'warn'}">
           ${Number(m.similarityPct)}% match
@@ -1234,7 +1234,7 @@ export function renderTable() {
   <td class="right muted" style="font-size:11px;">${cBid ? cBid.toFixed(1) + ' / ' + cAsk.toFixed(1) : '—'}</td>
 
   <td class="strike-cell ${isATM ? 'atm-row' : ''}" title="Click for this strike's history">
-    ${fmt(r.strike)}${isATM ? '<span class="atm-tag">ATM</span>' : ''}
+    <button type="button" class="strike-btn" aria-label="${fmt(r.strike)}${isATM ? ', at the money' : ''}: open this strike's history">${fmt(r.strike)}</button>${isATM ? '<span class="atm-tag">ATM</span>' : ''}
   </td>
 
   <td class="right muted" style="font-size:11px;">${pBid ? pBid.toFixed(1) + ' / ' + pAsk.toFixed(1) : '—'}</td>
@@ -1283,7 +1283,9 @@ function reconcileRows(tbody, keys, htmls) {
       const fresh = tpl.content.firstElementChild;
       if (tr) {
         if (tr === cursor) cursor = cursor.nextElementSibling;
+        const hadFocus = tr.contains(document.activeElement);
         tr.replaceWith(fresh);
+        if (hadFocus) fresh.querySelector('.strike-btn')?.focus({ preventScroll: true }); // keep the keyboard user's place
       }
       tr = fresh;
       rowHtmlCache.set(key, htmls[i]);

@@ -61,7 +61,7 @@ const url = (s, p) => `http://127.0.0.1:${s.address().port}${p}`;
   const pinned = {
     'public/vendor/chart.umd.js': 'sha512-ZwR1/gSZM3ai6vCdI+LVF1zSq/5HznD3ZSTk7kajkaj4D292NLuduDCO1c/NT8Id+jE58KYLKT7hXnbtryGmMg==', // chart.js 4.4.1 npm tarball
     'public/vendor/html2canvas.min.js': 'sha512-BNaRQnYJYiPSqHHDb58B0yaPfCu+Wgds8Gp/gU33kqBtgNS4tSPHuGibyoeqMV/TJlSKda6FXzoEyYGjTe+vXA==', // cdnjs SRI, 1.4.1
-    'public/vendor/html2pdf.bundle.min.js': 'sha512-+9GoO5OUX2MmPRHUH5dnOY+KGReMLcxywEvQxvAI0y5JxXh/lkz99dKj4xdYfODP3dMFsoZRz4CF/vHcaqa2Ag==', // html2pdf.js 0.14.0 npm tarball (jsPDF 4.0.0, DOMPurify 3.3.1 inside); tarball integrity matched the registry
+    'public/vendor/html2pdf.bundle.min.js': 'sha512-HX3xW+lZExe9OqLANLZj/SbqZrj0RnGn4JhyFYQ7gpfWXrEjsrLCmIDxpYKzQPUzMBlgZbWFeW10B16LZAZhhw==', // built by scripts/build-html2pdf.mjs: html2pdf.js 0.14.0 with jsPDF 4.2.1 and DOMPurify 3.5.2
     'public/vendor/lightweight-charts.standalone.production.js': 'sha512-C76k0yV9MsfI42H6hU7QXuhtuj9/1OLOEEUfIRpqlU5u6p8ZrOYxOFQkn3TlcC8JWuU6Maf4yUrDcAgcGjSOVA==' // lightweight-charts 5.2.1 npm tarball (Apache-2.0)
   };
   for (const [f, h] of Object.entries(pinned)) {

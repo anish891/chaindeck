@@ -6,7 +6,8 @@
 // Rules an agent cannot get around:
 //  - every order needs a `reason`, kept in the journal next to the order
 //  - at most 10 order requests a minute and 300 a day per key, plus a request ceiling for reads
-//  - an `Idempotency-Key` header makes a retried order safe (the first answer is replayed, nothing is placed twice)
+//  - an `Idempotency-Key` header makes a retried order safe (the first answer is replayed, nothing is placed twice; the
+//    same key with a different body is refused)
 //  - the owner can pause agent trading on the account, or revoke the key, at any time
 //  - the same engine and checks as the page: market hours, fresh data only, funds and margin, nearest four expiries
 
@@ -15,13 +16,13 @@ const { paperSecret, isProduction, isPlausibleExpiry, sendError } = require('../
 const { fetchRawOptionChain } = require('../services/market/optionChain');
 const { processOptionChainData } = require('../services/analytics/analytics');
 const integrity = require('../services/analytics/integrity');
-const { AGENT } = require('../services/paper/paperAccounts');
+const { AGENT, idemFor } = require('../services/paper/paperAccounts');
 const { accountAnalytics } = require('../services/paper/paperAnalytics');
 
 const READS_PER_MINUTE = 120;
 
 const STATUS = {
-  NOT_FOUND: 404, BUSY: 409, IN_PROGRESS: 409, RATE_LIMITED: 429, BAD_IDEMPOTENCY_KEY: 400, BAD_STRATEGY: 400
+  NOT_FOUND: 404, BUSY: 409, IN_PROGRESS: 409, RATE_LIMITED: 429, BAD_IDEMPOTENCY_KEY: 400, IDEMPOTENCY_MISMATCH: 422, BAD_STRATEGY: 400
 };
 
 // What the docs say about each index an account can trade.
@@ -152,7 +153,7 @@ function docs(agent, symbol = 'NIFTY') {
       reason: 'required: why you are placing this order',
       tag: 'optional label, up to 40 characters (e.g. a strategy name)'
     },
-    errors: 'JSON { ok: false, code, error }. 401 bad key, 403 read-only key, 422 order refused (code says why: MARKET_CLOSED, DATA_STALE, DATA_OLD, INSUFFICIENT_FUNDS, NO_QUOTE, EXPIRY_NOT_ALLOWED, TRIGGER_CROSSED, WRONG_INDEX, BAD_*, AGENTS_PAUSED, DAILY_LOSS_LIMIT), 429 slow down.'
+    errors: 'JSON { ok: false, code, error }. 401 bad key, 403 read-only key, 422 order refused (code says why: MARKET_CLOSED, DATA_STALE, DATA_OLD, INSUFFICIENT_FUNDS, NO_QUOTE, EXPIRY_NOT_ALLOWED, TRIGGER_CROSSED, WRONG_INDEX, BAD_*, AGENTS_PAUSED, DAILY_LOSS_LIMIT, IDEMPOTENCY_MISMATCH), 429 slow down.'
   };
 }
 
@@ -295,13 +296,14 @@ module.exports = function agentRouter(svc, strategies) {
 
   router.post('/orders', tradeScope, async (req, res) => {
     try {
+      const idem = idemFor(req.agent.keyId, req.headers['idempotency-key'], req.body);
       const out = await svc().idempotent(req.agent.keyId, req.headers['idempotency-key'], async () => {
         await svc().consumeOrderQuota(req.agent.keyId);
-        const placed = await svc().placeOrder(id(req), req.body || {}, { agent: req.agent });
+        const placed = await svc().placeOrder(id(req), req.body || {}, { agent: req.agent, idem });
         return placed.ok
-          ? { status: 201, body: { ok: true, order: placed.order, trade: placed.trade } }
+          ? { status: 201, ...(placed.replayed && { replayed: true }), body: { ok: true, order: placed.order, trade: placed.trade } }
           : { status: 422, body: { ok: false, code: placed.error.code, error: placed.error.message } };
-      }, { keep: result => result.status === 201 });
+      }, { keep: result => result.status === 201, hash: idem && idem.hash });
       if (out.replayed) res.set('Idempotent-Replayed', 'true');
       res.status(out.status).json(out.body);
     } catch (err) {
